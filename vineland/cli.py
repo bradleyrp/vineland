@@ -4,6 +4,7 @@
 import logging
 import click
 from typing import Any
+from vineland import debugger_click
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
@@ -49,10 +50,13 @@ def cli_parent(ctx: Any,debug: bool, log_level: str) -> Any:
 	logging.getLogger().setLevel(numeric_log_level)
 	ctx.obj['LOG_LEVEL'] = numeric_log_level
 
-@cli_parent.command('example')
+@cli_parent.command('interact')
+@click.argument('script',required=False,default='dev.py')
 @click.help_option('-h','--help')
+@debugger_click
 def interact_cli(script: str = 'dev.py') -> None:
 	"""
 	This is an example subcommand.
 	"""
-	logger.warning('not implemented because this is a template branch')
+	err
+	interact(script=script)
