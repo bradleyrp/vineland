@@ -61,6 +61,10 @@ define execute_in_env
 	$(ACTIVATE_ENV) && $1
 endef
 
+.PHONY: test
+test:
+	$(LOCAL_VENV)/bin/python -m unittest
+
 ### ENVIRONMENT
 
 .PHONY: install
