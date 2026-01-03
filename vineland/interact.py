@@ -479,12 +479,7 @@ def debugger_click(func: Callable, with_ctx: bool = False,
 	Decorator which sends the user to an interactive session whenever an
 	exception is encountered as long as the click context which is sent as the
 	first argument includes a DEBUG boolean.
-
-	Make sure to decorate with `@click.pass_context` beforehand.
 	"""
-	# DEV could we eliminate the need to pass the context? as it stands, we
-	#   must always remember to pass the context before using this decorator,
-	#   and this is hard to remember
 	# DEV if you use decorate_redirect and a custom name for args then this
 	#   fails because it sends the renamed args to kwargs thanks to the
 	#   definition of the wrapper below. recall we removed a bunch of code that
