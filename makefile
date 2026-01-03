@@ -133,6 +133,12 @@ $(LOCAL_VENV)/etc/profile.zsh: FORCE
 	@mkdir -p ${CONFIG_PATH}
 	@echo "$$AUTOCOMPLETE_HOOKS" > $(LOCAL_VENV)/etc/profile.zsh
 
+### FEATURE: sublime text
+
+.PHONY: subl
+subl:
+	subl --project vl.sublime-project
+
 ### FEATURE: bloat checks
 .PHONY: lint
 lint:
