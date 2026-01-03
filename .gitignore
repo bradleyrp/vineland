@@ -1,0 +1,8 @@
+# ignore setuptools_scm version
+vineland/_version.py
+# ignore virtual environment
+.venv/
+# ignore build files
+*.pyc
+__pycache__
+*.egg-info

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools", "wheel", "setuptools_scm"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools_scm]
+write_to = "vineland/_version.py"
+
+[tool.pyright]
+include = ["vineland"]
+exclude = [
+    "**/__pycache__",
+]
+
+defineConstant = { DEBUG = true }
+reportMissingImports = true
+reportMissingTypeStubs = false
+pythonVersion = "3.12"
+pythonPlatform = "Linux"
