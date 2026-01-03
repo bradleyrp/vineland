@@ -131,3 +131,10 @@ FORCE: ;
 $(LOCAL_VENV)/etc/profile.zsh: FORCE
 	@mkdir -p $(LOCAL_VENV)/etc
 	@echo "$$AUTOCOMPLETE_HOOKS" >> $(LOCAL_VENV)/etc/profile.zsh
+
+### FEATURE: sublime text
+
+.PHONY: subl
+subl:
+	subl --project vl.sublime-project
+
