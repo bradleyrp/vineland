@@ -5,6 +5,7 @@ import logging
 import click
 from typing import Any
 from vineland import debugger_click
+from vineland import interact
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
@@ -58,5 +59,4 @@ def interact_cli(script: str = 'dev.py') -> None:
 	"""
 	This is an example subcommand.
 	"""
-	err
 	interact(script=script)
