@@ -1,0 +1,84 @@
+{
+    "folders":
+    [
+        {
+            "path": ".",
+        }
+    ],
+    "settings":
+    {
+        // defer to .editorconfig
+        "detect_indentation": false,
+        "LSP":
+        {
+            // lsp provides the autocompletion, definitions, references
+            // via https://github.com/python-lsp/python-lsp-server
+            // note that we install this with Sublime, see redoubt/redeploy.md
+            //   for more details, but it is sufficient to note that pylsp is
+            //   installed in Sublime and rolls its own plugins
+            "LSP-pylsp":
+            {
+                "enabled": true,
+                "settings":
+                {
+                    // currently using pycodestyle and flake8
+                    //   see setup.cfg for ignored warnings
+                    "pylsp.plugins.jedi.environment": "./.venv/",
+                    "pylsp.plugins.pycodestyle.enabled": true,
+                    // we can complement the setup.cfg ignore items here, but
+                    //   it would be nice to have a per-file option
+                    "pylsp.plugins.pycodestyle.ignore": [],
+                    "pylsp.plugins.flake8.enabled": true,
+                    // note our current install does not include dependencies:
+                    //   rope, autopep8, yapf
+                    // disfavored plugins follow
+                    // mccabe is OK but often use complex branches so set high
+                    "pylsp.plugins.mccabe.enabled": true,
+                    "pylsp.plugins.mccabe.threshold": 25,
+                    // pylint appears to be available, not sure how it was
+                    //   installed. also not sure how to disable warnings, and
+                    //   it installs many many warnings
+                    "pylsp.plugins.pylint.enabled": false,
+                    "pylsp.plugins.pyflakes.enabled": false,
+                    "pylsp.plugins.mypy.enabled": true,
+                },
+            },
+            // fast linter for python
+            // note that we install this in setup.cfg
+            "LSP-ruff":
+            {
+                "enabled": true,
+                "settings":
+                {
+                    "command": "./.venv/bin/ruff-lsp",
+                },
+            },
+            // dev: LSP-pyright is failing. you need to hardcode the path to 
+            //   node below. installing pyright via setup.cfg into the
+            //   venv makes it accessible via "make pyright" but not via LSP.
+            //   note also that pyright has a lot of noise and the LSP avove
+            //   work well enough on their own
+            "LSP-pyright":
+            {
+                "enabled": true,
+                "command": ["${node_bin}", "${server_path}", "--stdio"],
+                "selector": "source.python",
+                "settings":
+                {
+                    "python.venvPath": ".",
+                    "python.venv": ".venv",
+                },
+            },
+            "LSP-yaml": {
+                "enabled": true,
+                "settings": {
+                    "yaml.completion": true,
+                    "yaml.validate": true,
+                    "yaml.customTags": [
+                    ],
+                },
+                "selector": "source.yaml",
+            },
+        },
+    },
+}
