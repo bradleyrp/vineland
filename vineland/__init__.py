@@ -5,10 +5,36 @@
 from .interact import interact
 from .interact import debugger_click
 
+# features: utils
+from .utils import catalog
+from .utils import delve
+from .utils import delvetry
+from .utils import delveset
+from .utils import classprop
+from .utils import import_remote
+
+# freatures: truss
+from .truss import TrussBase
+from .truss import truss_base
+from .truss import make_truss_document
+from .truss import YAMLAlchemy
+
 __all__ = [
 	# features: interact
 	'interact',
 	'debugger_click',
+	# features: utils
+	'catalog',
+	'delve',
+	'delvetry',
+	'delveset',
+	'classprop',
+	'import_remote',
+	# features: truss
+	'TrussBase',
+	'truss_base',
+	'make_truss_document',
+	'YAMLAlchemy',
 ]
 
 import logging

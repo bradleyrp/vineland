@@ -60,3 +60,7 @@ def interact_cli(script: str = 'dev.py') -> None:
 	This is an example subcommand.
 	"""
 	interact(script=script)
+
+# note that the precise order of the imports matters here. we must wait to
+#   define cli_parent above or you get a circular import
+from vineland.truss import cli as truss_cli  # noqa: E402, F401
