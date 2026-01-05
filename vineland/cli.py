@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
+import sys
+import traceback
 import logging
 import click
 from typing import Any
@@ -14,7 +16,27 @@ def cli_hook():
 	"""
 	Expose the CLI to __main__ and/or console_scripts.
 	"""
-	cli_parent(obj={})
+	try:
+		cli_parent(obj={})
+	# suppress excessive traceback from click
+	# via claude code sonnet 4.5
+	except Exception:
+		# filter traceback to exclude click library frames
+		exc_type, exc_value, exc_tb = sys.exc_info()
+		tb_list = traceback.extract_tb(exc_tb)
+		# filter out click and cli.py frames
+		filtered_tb = [frame for frame in tb_list
+			if 'click' not in frame.filename and 'cli.py' not in frame.filename]
+		# use TracebackException with colorization (Python 3.13+)
+		tb_exc = traceback.TracebackException(
+			exc_type, exc_value, None,  # pyright: ignore[reportArgumentType]
+			limit=None,
+			_seen=None)
+		tb_exc.stack = traceback.StackSummary.from_list(filtered_tb)
+		for line in tb_exc.format(
+			colorize=True):  # pyright: ignore[reportCallIssue]
+			print(line, file=sys.stderr, end='')
+		sys.exit(1)
 
 LOG_LEVELS = {
 	'CRITICAL': logging.CRITICAL,
