@@ -64,62 +64,49 @@ class TrussStore(Base):
 
 ### UTILITY
 
-def truss_store_init(*,path,name,conf=None,skip_session=False):
+def truss_store_init(*,path,name,conf=None):
 	"""
 	Create a truss store.
 	"""
+
 	if conf is None:
 		config_dn, config_fn = get_default_config()
 	else:
 		config_fn = conf
 
-	with alchemy_session(Base,skip_session=skip_session) as session:
+	with alchemy_session(Base) as session:
 		config = read_config(conf=config_fn)
 		store = TrussStore(
 			path=str(path.absolute()),
 			config=config,
 			name=name,)
-		if session:
-			session.add(config)
-			session.add(store)
-			session.commit()
-		write_config(data=config,conf=config_fn)
+		session.add(config)
+		session.add(store)
+		session.commit()
 
-	with alchemy_session(Base,skip_session=skip_session) as session:
-		config = read_config(conf=config_fn)
-		store = TrussStore(
-			path=str(path.absolute()),
-			config=config,
-			name=name,)
-		# we also need to append the store here
-		config.store.append(store)
-		if session:
-			session.add(config)
-			session.add(store)
-			session.commit()
 		# dump for reference
 		string_stream = io.StringIO()
 		yaml.dump(config,string_stream)
 		text_out = string_stream.getvalue()
 		string_stream.close()
 		logger.debug(f'dumping data:\n{text_out.strip("\n")}')
+
 	# write the new config
 	logger.debug('writing config')
 	write_config(data=config,conf=config_fn)
-	logger.debug('writing config done')
-	logger.debug('reading config')
-	with alchemy_session(Base,skip_session=skip_session) as session:
+
+	# DEV this function is cluttered. we might not need to read this again
+	with alchemy_session(Base) as session:
 		config = read_config(conf=config_fn)
-		if session:
-			session.add(config)
-			session.commit()
+		session.add(config)
+		session.commit()
+
 		# dump for reference
 		string_stream = io.StringIO()
 		yaml.dump(config,string_stream)
 		text_out = string_stream.getvalue()
 		string_stream.close()
 		logger.debug(f'dumping data:\n{text_out.strip("\n")}')
-	logger.debug('reading config done')
 
 def get_default_config():
 	"""

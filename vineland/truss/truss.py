@@ -5,8 +5,12 @@ import typing
 import weakref
 from typing import Any
 from typing import Dict
+from typing import Iterator
+from typing import overload
+from typing import Literal
 from collections import defaultdict
 from contextlib import contextmanager
+from contextlib import AbstractContextManager
 import logging
 
 import ruamel.yaml
@@ -16,6 +20,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
 from sqlalchemy import Table
+from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
@@ -32,8 +37,8 @@ from vineland import classprop
 # pyright: reportAttributeAccessIssue=false
 
 # use a central YAML instance
-# DEV supposedly adding representers to any YAML() instance makes them available
-#   to all the others, but this is not apparent
+# DEV it would be useful to find a way to make distinct yaml instances with
+#   their own representers so that they are not mixing across distinct use-cases
 yaml = YAML()
 
 def get_yaml():
@@ -435,8 +440,26 @@ def truss_base(cls):
 		attrs,)
 	return base_out
 
+@overload
+def alchemy_session(
+	Base: type[DeclarativeBase],
+	*,
+	skip_session: Literal[True],
+	) -> AbstractContextManager[None]: ...
+
+@overload
+def alchemy_session(
+	Base: type[DeclarativeBase],
+	*,
+	skip_session: Literal[False] = False,
+	) -> AbstractContextManager[Session]: ...
+
 @contextmanager
-def alchemy_session(Base,skip_session=False):
+def alchemy_session(
+	Base: type[DeclarativeBase],
+	*,
+	skip_session: bool = False,
+	) -> Iterator[Session | None]:
 	"""
 	Context manager that creates an optional database session.
 	"""
@@ -448,7 +471,9 @@ def alchemy_session(Base,skip_session=False):
 			session = Session(engine,expire_on_commit=False)
 			yield session
 		else:
-			yield
+			yield None
+	except sqlalchemy_exc.SQLAlchemyError as e:
+		raise Exception(str(e)) from None
 	finally:
 		pass
 
