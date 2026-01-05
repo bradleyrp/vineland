@@ -506,12 +506,15 @@ def debugger_click(func: Callable, with_ctx: bool = False,
 		# note that we could just as easily set sys.__excepthook__ to the
 		#   debugger_interactive function, but we want to control things with
 		#   a CLI flag instead
-		except Exception:
+		except Exception as exc:
 			if ctx.obj.get('DEBUG',None) or debug_default:
 				typ, value, tb = sys.exc_info()
 				debugger_interactive(typ, value, tb)
 			else:
-				raise
+				# no need to raise from None here. instead,
+				#   vineland.cli.cli_hook will suppress excessive referencs to
+				#   the click library in the traceback
+				raise exc
 		return result
 	wrapper.__name__ = func.__name__
 	wrapper.__doc__ = func.__doc__
