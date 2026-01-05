@@ -5,7 +5,7 @@
 subl_conf_def = {
 	'folders': [{'path': '.'}],
 	'settings': {'LSP': {'LSP-yaml': {
-		'enabled': False,
+		'enabled': True,
 		'settings': {
 			'yaml.completion': True,
 			'yaml.validate': True,},

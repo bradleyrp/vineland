@@ -8,3 +8,5 @@ __pycache__
 *.egg-info
 # ignore sublime text workspace
 vl.sublime-workspace
+# ignore the default "vv interact" target
+dev.py

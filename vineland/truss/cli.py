@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from vineland.interact import debugger_click
-from vineland.interact import debugger_click_auto
 from vineland.cli import cli_parent
 from vineland.truss.lsp import lsp_start
 from vineland.truss.lsp import lsp_test
@@ -71,8 +70,7 @@ def test_cli(*,target_ask,target_fn,debug_mode):
 		debug_mode=debug_mode)
 
 @cli.command('monitor')
-@click.pass_context
-@debugger_click_auto
+@debugger_click
 def lspmon_cli() -> None:
 	"""
 	Monitor websockets on a port and format the JSON from Sublime LSP.
@@ -112,17 +110,17 @@ def lspmon_cli() -> None:
 @cli.command('init')
 @click.help_option('-h','--help')
 @click.option('-p','--path',
-	type=click.Path(exists=False, path_type=Path))
+	type=click.Path(exists=False, path_type=Path),
+	required=True)
 @click.option('-c','--conf',default=None,
 	type=click.Path(exists=False, path_type=Path))
 @click.option('-n','--name', default=None, type=str)
-@click.pass_context
-@debugger_click_auto
-def init_cli(path,*,conf,name,use_lock=False):
+@debugger_click
+def init_cli(path,*,conf,name,):
 	"""
 	Initialize a truss store via command line.
 	"""
-	return truss_store_init(path=path,name=name,conf=conf,use_lock=use_lock)
+	return truss_store_init(path=path,name=name,conf=conf)
 
 @cli.command('sandbox')
 @click.option('--path','-p',
@@ -131,8 +129,7 @@ def init_cli(path,*,conf,name,use_lock=False):
 @click.option('--name','-n',
 	type=str,
 	required=False)
-@click.pass_context
-@debugger_click_auto
+@debugger_click
 def sandbox_cli(*,path,name) -> None:
 	"""
 	Current demo of LSP features.

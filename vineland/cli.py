@@ -35,7 +35,7 @@ LOG_LEVELS = {
 	type=click.Choice(
 		LOG_LEVELS.keys(),
 		case_sensitive=False),
-	default='WARNING',
+	default='warning',
 	help='Set the global logging level',
 	show_default=True,)
 @click.pass_context

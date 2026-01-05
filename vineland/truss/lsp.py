@@ -44,8 +44,6 @@ dev_row_completions = False
 ### GLOBALS
 
 logger = logging.getLogger(__name__)
-# logger is set to the default level (warning) here, lower to INFO to debug
-logger.setLevel(logging.DEBUG)
 
 # we retain these for the completions_bare function
 global state
@@ -972,8 +970,14 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
 	project = subl_conf_def
 	# set the YAML tags
+	# all tables are marked as the mapping type
+	# DEV this rolls up all tables, including the e.g. vineland_truss_store
+	#   and not just the ones in the current schema. might want to separate them
+	# DEV no formal connection to vineland.truss.truss.make_truss_document,
+	#   which makes the !document tag, so we simply include it as a tag here
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = \
-		[v.yaml_tag for v in Base.tables.values()]
+		[f'{v.yaml_tag} mapping' for v in Base.tables.values()] + \
+		['!document mapping']
 	python_fn_rel = os.path.relpath(sys.executable,path)
 	vv_rel = os.path.join(os.path.dirname(python_fn_rel),'vv')
 	project['settings']['LSP']['custom-lsp']['command'] = [

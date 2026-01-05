@@ -21,7 +21,6 @@ from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import alchemy_session
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
 
 yaml = YAML()
 use_yaml_null_explicit(yaml)
@@ -38,6 +37,7 @@ class TrussConfig(Base):
 	store: Mapped[List['TrussStore']] = relationship(
 		back_populates="config", cascade="all, delete-orphan")
 	serialize_rules = ('-id',)
+
 	def get_store(self,name=None,path=None):
 		if (name is None) == (path is None):
 			raise Exception(
@@ -50,7 +50,7 @@ class TrussConfig(Base):
 				raise AssertionError(f'name collision: {name}')
 			return candidates[0]
 		if path is not None:
-			err
+			raise NotImplementedError
 
 class TrussStore(Base):
 	__tablename__ = "vineland_truss_store"
@@ -64,7 +64,7 @@ class TrussStore(Base):
 
 ### UTILITY
 
-def truss_store_init(*,path,name,conf,use_lock,skip_session=False):
+def truss_store_init(*,path,name,conf=None,skip_session=False):
 	"""
 	Create a truss store.
 	"""
@@ -72,12 +72,27 @@ def truss_store_init(*,path,name,conf,use_lock,skip_session=False):
 		config_dn, config_fn = get_default_config()
 	else:
 		config_fn = conf
+
 	with alchemy_session(Base,skip_session=skip_session) as session:
 		config = read_config(conf=config_fn)
 		store = TrussStore(
 			path=str(path.absolute()),
 			config=config,
 			name=name,)
+		if session:
+			session.add(config)
+			session.add(store)
+			session.commit()
+		write_config(data=config,conf=config_fn)
+
+	with alchemy_session(Base,skip_session=skip_session) as session:
+		config = read_config(conf=config_fn)
+		store = TrussStore(
+			path=str(path.absolute()),
+			config=config,
+			name=name,)
+		# we also need to append the store here
+		config.store.append(store)
 		if session:
 			session.add(config)
 			session.add(store)
@@ -141,6 +156,19 @@ def write_config(*,data,conf,use_lock=False):
 	opener = datastore if use_lock else open
 	with opener(conf_f,'w') as fp:
 		yaml.dump(data,fp)
+	logger.debug(data.store)
+	logger.debug(conf_f)
+
+	with open(conf_f,'r') as fp:
+		logger.debug(f'reading {conf_f}')
+		logger.debug(fp.read())
+
+	# dump for reference
+	string_stream = io.StringIO()
+	yaml.dump(data,string_stream)
+	text_out = string_stream.getvalue()
+	string_stream.close()
+	logger.debug(f'dumping data:\n{text_out.strip("\n")}')
 
 def read_config_file(filepath='config.txt'):
 	"""Function that reads a file and returns its content."""

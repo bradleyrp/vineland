@@ -24,13 +24,23 @@ from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm.collections import InstrumentedList
 
 from sqlalchemy_serializer import SerializerMixin
-from sqlalchemy_serializer.serializer import Options
 from sqlalchemy_serializer.serializer import Schema
 from sqlalchemy_serializer.serializer import Serializer
 
 from vineland import classprop
 
 # pyright: reportAttributeAccessIssue=false
+
+# use a central YAML instance
+# DEV supposedly adding representers to any YAML() instance makes them available
+#   to all the others, but this is not apparent
+yaml = YAML()
+
+def get_yaml():
+	"""
+	Make the global yaml instance available at the root level.
+	"""
+	return yaml
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
@@ -44,7 +54,8 @@ logger_ser = logging.getLogger('serializer')
 class SerializerSpecial(Serializer):
 
 	def __init__(self, **kwargs):
-		self.opts = Options(**kwargs)
+		# DEV on version 1.4.12 we included the following line:
+		#   self.opts = sqlalchemy_serializer.serializer.Options(**kwargs)
 		self.schema = Schema()
 		from vineland import YAMLAlchemy
 		super().__init__(**kwargs)
@@ -63,26 +74,42 @@ class SerializerSpecial(Serializer):
 			#   hence we have to override everything here
 			if self.schema.is_included(key):
 				items[key] = getattr(value,key)
-		for key in value.__annotations__.keys():
+		for key in type(value).__annotations__.keys():
 			if self.schema.is_included(key):
 				items[key] = getattr(value,key)
 		return items
 
 class SerializerMixinSpecial(SerializerMixin):
 
-	def to_dict(self, only=(), rules=(),
-		date_format=None, datetime_format=None,
-		time_format=None, tzinfo=None,
-		decimal_format=None, serialize_types=None):
-		# the following is a verbatim override of the SerializerMixin
+	def to_dict(
+		self,
+		only=(),
+		rules=(),
+		date_format=None,
+		datetime_format=None,
+		time_format=None,
+		tzinfo=None,
+		decimal_format=None,
+		serialize_types=None,
+		exclude_values=None,
+		max_serialization_depth=None,
+		serialize_columns=None,
+		) -> dict:
+		# the following is a verbatim override to refer to the special version
 		s = SerializerSpecial(
 			date_format=date_format or self.date_format,
 			datetime_format=datetime_format or self.datetime_format,
 			time_format=time_format or self.time_format,
 			decimal_format=decimal_format or self.decimal_format,
 			tzinfo=tzinfo or self.get_tzinfo(),
-			serialize_types=serialize_types or self.serialize_types,)
-		return s(self, only=only, extend=rules)
+			serialize_types=serialize_types or self.serialize_types,
+			exclude_values=exclude_values or self.exclude_values,
+			max_serialization_depth=(
+				max_serialization_depth
+				if max_serialization_depth is not None
+				else self.max_serialization_depth),
+			serialize_columns=serialize_columns or self.serialize_columns,)
+		return s(self, only=only, extend=rules)  # type: ignore
 
 ### UTILITY
 
@@ -105,7 +132,7 @@ def yaml_alchemy_serializer(obj):
 	if TrussBase in type(obj).__mro__:
 		items = dict([(key,yaml_alchemy_serializer(getattr(obj,key)))
 			for key in obj.__table__.c.keys()])
-		for key in obj.__annotations__.keys():
+		for key in type(obj).__annotations__.keys():
 			items[key] = yaml_alchemy_serializer(getattr(obj,key))
 		return items
 	else:
@@ -192,8 +219,7 @@ class YAMLAlchemy:
 			except:
 				print(f'error: cannot instantiate {args}')
 				raise
-			finally:
-				return instance
+			return instance
 
 		# null values from tagged objects appear as null strings
 		elif (isinstance(node,ruamel.yaml.nodes.ScalarNode) and
@@ -280,7 +306,7 @@ class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
 	#   both cases, we send nodes to yaml_alchemy_serializer to serialize them
 	#   before output
 	#     serialize_types = (
-	#     	(YAMLAlchemy, yaml_alchemy_serializer),)
+	#       (YAMLAlchemy, yaml_alchemy_serializer),)
 
 	# general method for tracking class instances
 	#   via: https://stackoverflow.com/a/328882
@@ -301,6 +327,7 @@ class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
 		"""
 		Link a SQLAlchemy Table with YAML.
 		"""
+		global yaml
 		super().__init_subclass__(**kwargs)
 		logger.info(
 			f"{cls.__name__} subclassed from {cls.__base__.__name__}")
@@ -309,7 +336,6 @@ class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
 			# we store the tables directly instead of using the weakref method
 			#   that we use for instances
 			cls.__tables__[table_name] = cls
-			yaml = YAML()
 			cls.yaml_tag = f'!{table_name}'
 			def rep(self, data):
 				return self.represent_scalar(
@@ -366,7 +392,7 @@ class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
 		return result
 
 	@property
-	def serializable_keys(self):  # pyright: ignore[reportIncompatibleMethodOverride]  # noqa: E501
+	def serializable_keys(self):  # pyright: ignore[reportIncompatibleVariableOverride]  # noqa: E501
 		"""
 		Override the method for collecting keys so that we retain order.
 		"""
@@ -389,6 +415,7 @@ def truss_base(cls):
 	"""
 	Merge SQLAlchemy and YAML.
 	"""
+	global yaml
 	if DeclarativeBase in cls.__mro__:
 		# preemptively avoiding unnecessary invocations of DeclarativeBase
 		raise Exception('when using @truss_base, there is no need to derive '
@@ -398,9 +425,8 @@ def truss_base(cls):
 	def rep_list(self, data):
 		return self.represent_sequence(u'tag:yaml.org,2002:seq',data)
 	# get the yaml instance
-	yaml = YAML()
 	yaml.representer.add_representer(InstrumentedList, rep_list)
-	# dev: this might be screwing up the downstream type hinting
+	# DEV this might be harming the downstream type hinting
 	attrs: Dict[str,Any] = dict([(k,cls.__dict__[k])
 		for k in attrs_keys
 		if k in cls.__dict__])
@@ -408,27 +434,6 @@ def truss_base(cls):
 		(DeclarativeBase, TrussBase,),
 		attrs,)
 	return base_out
-
-def serve_truss(*,Base,data):
-	# interact with starlette and fastapi
-	# note that compared to sqlalchemy, we don't have overlapping buttons on
-	#   edit and the interface below is easier. we just wrap the class in
-	#   modelview and it just works
-	# this creates a server on /admin/
-	from starlette.applications import Starlette
-	from starlette_admin.contrib.sqla import Admin, ModelView
-	engine = create_engine('sqlite:///:memory:',echo=False)
-	Base.metadata.create_all(engine)
-	session = Session(engine,expire_on_commit=False)
-	with session:
-		app = Starlette()
-		admin = Admin(engine, title="Example: SQLAlchemy")
-		for cls in Base.__refs__.keys():
-			admin.add_view(ModelView(cls))
-		admin.mount_to(app)
-		# run the fastapi which piggybacks the Admin board
-		import uvicorn
-		uvicorn.run(app)
 
 @contextmanager
 def alchemy_session(Base,skip_session=False):

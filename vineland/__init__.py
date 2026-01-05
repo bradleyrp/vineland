@@ -13,7 +13,11 @@ from .utils import delveset
 from .utils import classprop
 from .utils import import_remote
 
-# freatures: truss
+# features: datastore (file utilities)
+from .datastore import NamedTemporaryFile
+from .datastore import DataStore as datastore
+
+# features: truss
 from .truss import TrussBase
 from .truss import truss_base
 from .truss import make_truss_document
@@ -30,6 +34,9 @@ __all__ = [
 	'delveset',
 	'classprop',
 	'import_remote',
+	# features: datastore
+	'NamedTemporaryFile',
+	'datastore',
 	# features: truss
 	'TrussBase',
 	'truss_base',
