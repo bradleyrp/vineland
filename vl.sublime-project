@@ -25,8 +25,7 @@
                     //   see setup.cfg for ignored warnings
                     "pylsp.plugins.jedi.environment": "./.venv/",
                     "pylsp.plugins.pycodestyle.enabled": true,
-                    // we can complement the setup.cfg ignore items here, but
-                    //   it would be nice to have a per-file option
+                    // we can complement the setup.cfg ignore items here
                     "pylsp.plugins.pycodestyle.ignore": [],
                     "pylsp.plugins.flake8.enabled": true,
                     // note our current install does not include dependencies:
@@ -67,6 +66,10 @@
                 {
                     "python.venvPath": ".",
                     "python.venv": ".venv",
+                    "python.analysis.typeCheckingMode": "standard",
+                    "python.analysis.useLibraryCodeForTypes": true,
+                    "python.analysis.include": ["vineland"],
+                    "python.analysis.exclude": ["**/__pycache__"],
                 },
             },
             "LSP-yaml": {
