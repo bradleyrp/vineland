@@ -138,3 +138,9 @@ $(LOCAL_VENV)/etc/profile.zsh: FORCE
 subl:
 	subl --project vl.sublime-project
 
+### FEATURE: bloat checks
+.PHONY: lint
+lint:
+	flake8 vineland/ --max-complexity 15 --select=C901
+	vulture vineland/ --min-confidence 80
+	pylint vineland/ --disable=all --enable=duplicate-code 

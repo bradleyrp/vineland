@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 @click.help_option('-h','--help')
 @click.option('--debug','-D',is_flag=True,default=False)
 @click.pass_context
-def cli_group(ctx,debug,statefile=None):
+def cli_group(ctx,debug):
 	"""
 	Parent command for the truss module.
 	"""
@@ -36,7 +36,7 @@ def cli_group(ctx,debug,statefile=None):
 @click.help_option('-h','--help')
 @click.option('--debug','-D',is_flag=True,default=False)
 @click.pass_context
-def cli(ctx,debug,statefile=None):
+def cli(ctx,debug):
 	"""
 	Language server protocol (LSP) features.
 	"""

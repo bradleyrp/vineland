@@ -94,7 +94,7 @@ class DataStore:
 		self.fp = open(self.path,mode=self.mode,**self.kwargs)
 		return self.fp
 
-	def __exit__(self, exc_type, exc_val, exc_tb):
+	def __exit__(self, exc_type, _exc_val, exc_tb):
 		self.fp.close()
 		if self.lock_clear and os.path.isfile(self.lock.path):
 			os.remove(self.lock.path)

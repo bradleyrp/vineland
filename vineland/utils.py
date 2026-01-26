@@ -1,10 +1,7 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
-import os
 import sys
-import psutil
-import pprint
 import subprocess
 import importlib.util
 from typing import Sequence
@@ -113,13 +110,12 @@ def clipboard(cmd,strict=False):
 		if not strict:
 			return
 		raise NotImplementedError('clipboard is not implemented on Linux')
-	elif sys.platform == 'darwin':
+	if sys.platform == 'darwin':
 		util = 'pbcopy'
 		subprocess.run(util,universal_newlines=True,input=cmd)
-	else:
-		raise NotImplementedError(
-			'clipboard not configured for platform: %s' % sys.platform)
-	return
+		return
+	raise NotImplementedError(
+		'clipboard not configured for platform: %s' % sys.platform)
 
 class classprop:
 	"""

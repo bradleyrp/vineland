@@ -278,13 +278,12 @@ class ReExec:
 			logger.warning('failed to reload: '+', '.join(failures))
 		return None
 
-def diff_code(*,
+def diff_code(*,  # noqa: C901
 	code_before: str,
 	code_after: str,
 	filename: str = '<script>',
 	namespace: dict | None = None,
 	debug: bool = False) -> dict:
-	# pylint: disable=R0912, R0915 (for Pylint)
 	"""
 	Compute and execute the diff between two pieces of code.
 	"""

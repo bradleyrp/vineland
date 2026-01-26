@@ -170,7 +170,7 @@ class YAMLAlchemy:
 		return representer.represent_mapping(cls.yaml_tag,cleaned)
 
 	@classmethod
-	def from_yaml(cls,constructor,node,validate=True):
+	def from_yaml(cls,constructor,node):
 		# mapping nodes are constructed deep
 		data = {}
 		instance = None

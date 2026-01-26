@@ -15,4 +15,4 @@ defineConstant = { DEBUG = true }
 reportMissingImports = true
 reportMissingTypeStubs = false
 pythonVersion = "3.12"
-pythonPlatform = "Linux"
+pythonPlatform = "All"
