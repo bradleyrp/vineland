@@ -43,24 +43,17 @@ author:
 """
 
 def try_add(session, obj):
-	# ...!!!
 	try:
-		#! if obj.document is None:
-		#! 	#! obj.document = None
-		#! 	obj.document_id = 1
 		session.add(obj)
 		session.flush()
 		logger.info(f"added: {obj}")
 	except Exception as exc:
-		# note including rollback creates an error with the context manager
-		# ...!!! session.rollback()
 		logger.info(f"FAIL: {obj}, {exc}")
 		return False
 	else:
 		return True
 
 def bulk_insert_isolated(session, objs):
-	# ...!!!
 	successes, failures = [], []
 	with session.begin():
 		for obj in objs:
@@ -72,9 +65,10 @@ def bulk_insert_isolated(session, objs):
 					failures.append(obj)
 	return successes, failures
 
-if __name__ == '__main__':
+if __name__ == '__main__' and 1:
 
-	do_memory = False
+	do_memory = True
+	logger.info(f'using in-memory database: {do_memory}')
 	yaml = YAML(typ='rt')
 	fn = 'out.db'
 	if do_memory:
@@ -84,60 +78,62 @@ if __name__ == '__main__':
 			os.remove(fn)
 		url = f'sqlite:///{fn}'
 
-	if 0:
+	logger.info(f'making the table')
 
-		# make the document after creating tables by deriving from Base
-		make_truss_document(Base)
-
-		engine = create_engine(url,echo=False)
-		Base.metadata.create_all(engine)
-		with Session(engine) as session:
-
-			rows = []
-			alice = Author(name="Alice")
-			session.add(alice)
-			tech_tag = Tag(name="Technology")
-			session.add(tech_tag)
-			article = Article(
-				title="SQLAlchemy 2.0",
-				body="An introduction to SQLAlchemy 2.0.",
-				author=alice,
-				tag=[tech_tag],)
-			session.add(article)
-			image = MediaFile(
-				filename="sqlalchemy.png",
-				mime_type="image/png",
-				article=article)
-			session.add(image)
-			comment = Comment(
-				content="Great article!",
-				# dev: note no comment author here
-				article=article)
-			session.add(comment)
-			session.commit()
-
-			if not do_memory:
-				# dump the database to show that we have primary keys
-				os.system(f'sqlite3 {fn} .dump')
-
-			# TEST reading and dumping data
-			data = yaml.load(StringIO(yaml_string).read())
-			text = yaml_str(obj=data,yaml=yaml).strip('\n')
-
-		# new database
-		engine = create_engine(url,echo=False)
-		Base.metadata.create_all(engine)
-		with Session(engine) as session:
-			session.add(data)
-			session.commit()
-
-		make_truss_document(Base)
-
-		engine = create_engine(url,echo=False)
-		Base.metadata.create_all(engine)
-
+	# make the document after creating tables by deriving from Base
 	make_truss_document(Base)
-	engine = create_engine(url, echo=False, future=True)
+	engine = create_engine(url,echo=False)
+	Base.metadata.create_all(engine)
+
+	logger.info(f'adding test data')
+	with Session(engine) as session:
+
+		rows = []
+		alice = Author(name="Alice")
+		session.add(alice)
+		tech_tag = Tag(name="Technology")
+		session.add(tech_tag)
+		article = Article(
+			title="SQLAlchemy 2.0",
+			body="An introduction to SQLAlchemy 2.0.",
+			author=alice,
+			tag=[tech_tag],)
+		session.add(article)
+		image = MediaFile(
+			filename="sqlalchemy.png",
+			mime_type="image/png",
+			article=article)
+		session.add(image)
+		comment = Comment(
+			content="Great article!",
+			# dev: note no comment author here
+			article=article)
+		session.add(comment)
+		session.commit()
+
+	if not do_memory:
+		# dump the database to show that we have primary keys
+		os.system(f'sqlite3 {fn} .dump')
+
+	# TEST reading and dumping data
+	data = yaml.load(StringIO(yaml_string).read())
+	text = yaml_str(obj=data,yaml=yaml).strip('\n')
+
+if __name__ == '__main__' and 1:
+
+	do_memory = True
+	logger.info(f'using in-memory database: {do_memory}')
+	yaml = YAML(typ='rt')
+	fn = 'out.db'
+	if do_memory:
+		url = 'sqlite:///:memory:'
+	else:
+		if os.path.isfile(fn):
+			os.remove(fn)
+		url = f'sqlite:///{fn}'
+
+	# make a new engine
+	engine = create_engine(url,echo=False)
 	Base.metadata.create_all(engine)
 	yaml = YAML(typ='rt')
 	with Session(engine) as session:
@@ -160,7 +156,6 @@ if __name__ == '__main__':
 		#! x = objs[0]
 		#! print(x.document)
 
-	#! if not do_memory:
-	#! 	# dump the database to show that we have primary keys
-	#! 	os.system(f'sqlite3 {fn} .dump')
-
+	if not do_memory:
+		# dump the database to show that we have primary keys
+		os.system(f'sqlite3 {fn} .dump')

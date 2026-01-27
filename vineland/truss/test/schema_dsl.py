@@ -10,6 +10,7 @@ structural equivalence with the hand-written version.
 
 # via anthropic opus 4.5 via claude code
 
+import logging
 import datetime as dt
 from typing import Annotated
 from io import StringIO
@@ -20,6 +21,9 @@ from ruamel.yaml import YAML
 
 from vineland.truss.schema import Schema, Unique, MaxLen
 from vineland.truss.truss import make_truss_document, get_yaml
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 # -- DSL schema definition --
 
@@ -89,20 +93,17 @@ article_tag: []
 
 if __name__ == '__main__':
 
-	import logging
-	logging.basicConfig(level=logging.WARNING)
+	logger.info("=== Schema DSL Test ===")
 
-	logger.info("=== Schema DSL Test ===\n")
-
-	# -- Verify tables registered --
+	# -- verify tables registered --
 	tables = Base.__tables__
 	expected_tables = {'author', 'article', 'tag', 'media_file', 'comment'}
 	logger.info(f"Registered tables: {set(tables.keys())}")
 	assert expected_tables <= set(tables.keys()), \
 		f"Missing tables: {expected_tables - set(tables.keys())}"
-	logger.info("  PASS: all expected tables registered\n")
+	logger.info("  PASS: all expected tables registered")
 
-	# -- Verify columns_required and columns_all --
+	# -- verify columns_required and columns_all --
 	expected_required = {
 		'author': {'name'},
 		'article': {'title', 'body'},
@@ -116,17 +117,17 @@ if __name__ == '__main__':
 		logger.info(f"  {table_name}._columns_required: {actual}")
 		assert actual == expected, \
 			f"  FAIL: {table_name} required={actual}, expected={expected}"
-	logger.info("  PASS: all _columns_required match\n")
+	logger.info("  PASS: all _columns_required match")
 
 	# -- verify make_truss_document --
-	# NOTE: must run before sql_inspect, which triggers mapper configuration
+	# NOTE must run before sql_inspect, which triggers mapper configuration
 	#   and prevents make_truss_document from adding document FK via setattr
 	logger.info("Creating truss document...")
 	make_truss_document(Base)
-	logger.info("  PASS: make_truss_document(Base) succeeded\n")
+	logger.info("  PASS: make_truss_document(Base) succeeded")
 
 	# -- verify relationships --
-	# NOTE: checked after make_truss_document so document rels are included
+	# NOTE checked after make_truss_document so document rels are included
 	#   tables in _table_order get document relationships; others do not
 	expected_rels = {
 		'author': {'article', 'document'},
@@ -139,10 +140,10 @@ if __name__ == '__main__':
 		cls = tables[table_name]
 		mapper = sql_inspect(cls)
 		actual = set(mapper.relationships.keys())
-		print(f"  {table_name} relationships: {actual}")
+		logger.info(f"  {table_name} relationships: {actual}")
 		assert expected <= actual, \
 			f"  FAIL: {table_name} rels={actual}, expected superset of {expected}"
-	logger.info("  PASS: all relationships present\n")
+	logger.info("  PASS: all relationships present")
 
 	# -- verify YAML round-trip --
 	logger.info("Testing YAML round-trip...")
@@ -150,15 +151,15 @@ if __name__ == '__main__':
 	data = yaml.load(StringIO(example_data).read())
 	stream = StringIO()
 	yaml.dump(data, stream)
-	text = stream.getvalue().strip('\n')
+	text = stream.getvalue().strip('')
 	logger.info(f"  Loaded YAML document, dumped {len(text)} chars")
 	# verify structure
 	assert hasattr(data, 'author'), "document missing 'author' attribute"
 	assert len(data.author) == 2, f"expected 2 authors, got {len(data.author)}"
-	logger.info("  PASS: YAML round-trip succeeded\n")
+	logger.info("  PASS: YAML round-trip succeeded")
 
 	# -- verify database operations --
-	print("Testing database operations...")
+	logger.info("Testing database operations...")
 	engine = create_engine('sqlite:///:memory:', echo=False)
 	Base.metadata.create_all(engine)
 	with Session(engine) as session:
@@ -168,6 +169,6 @@ if __name__ == '__main__':
 		session.commit()
 		result = session.query(AuthorCls).first()
 		assert result.name == "Alice"
-	logger.info("  PASS: database operations succeeded\n")
+	logger.info("  PASS: database operations succeeded")
 
 	logger.info("=== All tests passed ===")
