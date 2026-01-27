@@ -5,10 +5,27 @@
 from .interact import interact
 from .interact import debugger_click
 
+# features: utils
+from .utils import catalog
+from .utils import delve
+from .utils import delvetry
+from .utils import delveset
+from .utils import classprop
+from .utils import import_remote
+from .utils import yaml_str
+
 __all__ = [
 	# features: interact
 	'interact',
 	'debugger_click',
+	# features: utils
+	'catalog',
+	'delve',
+	'delvetry',
+	'delveset',
+	'classprop',
+	'import_remote',
+	'yaml_str',
 ]
 
 import logging
