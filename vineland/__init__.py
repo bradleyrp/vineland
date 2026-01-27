@@ -12,6 +12,7 @@ from .utils import delvetry
 from .utils import delveset
 from .utils import classprop
 from .utils import import_remote
+from .utils import yaml_str
 
 # features: datastore (file utilities)
 from .datastore import NamedTemporaryFile
@@ -34,6 +35,7 @@ __all__ = [
 	'delveset',
 	'classprop',
 	'import_remote',
+	'yaml_str'
 	# features: datastore
 	'NamedTemporaryFile',
 	'datastore',
