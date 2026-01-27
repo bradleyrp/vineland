@@ -6,6 +6,10 @@ import subprocess
 import importlib.util
 from typing import Sequence
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 def catalog(base,path=None):
 	"""
 	Traverse all paths in a nested dictionary.
@@ -57,7 +61,7 @@ def delveset(o,*k,**kwargs):
 		try:
 			o[k[0]] = value
 		except Exception:
-			print('error: cannot make a delveset assignment of %s to %s' % (
+			logger.error('cannot make a delveset assignment of %s to %s' % (
 				k[0],str(o)))
 			raise
 	else:
@@ -139,3 +143,33 @@ def import_remote(*,name,path):
 	mod = importlib.util.module_from_spec(spec)  # pyright: ignore[reportArgumentType]  # noqa: E501
 	spec.loader.exec_module(mod)  # pyright: ignore[reportOptionalMemberAccess]
 	return mod
+
+def yaml_str(*,yaml,obj,**options):
+	"""
+	Wrapper for ruamel.yaml to make a string.
+	Send along a `yaml` instance and `obj`.
+	"""
+	# cannot dump numpy floats by default so you must cast
+	# via: https://stackoverflow.com/a/71205728
+	explain = (
+		'caught an error dumping an object. please check the type and '
+		'add a representer if necessary (e.g. numpy.float64 cannot be '
+		'natively dumped)')
+	error_keys = [
+		r'cannot represent an object']
+	# via: https://stackoverflow.com/a/63179923
+	string_stream = io.StringIO()
+	try:
+		yaml.dump(obj, string_stream, **options)
+	except Exception as e:
+		for error_key in error_keys:
+			if re.findall(
+				error_key,
+				str(e)):
+				logger.warning('warning: %s' % explain)
+				raise
+			else:
+				raise
+	output_str = string_stream.getvalue()
+	string_stream.close()
+	return output_str
