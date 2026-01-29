@@ -25,6 +25,7 @@ Usage::
 
 # via anthropic opus 4.5 via claude code
 
+import json
 import datetime as dt
 import typing
 from typing import Any, List, get_origin, get_args, Annotated
@@ -61,6 +62,14 @@ class MaxLen:
 	__slots__ = ('length',)
 	def __init__(self, length: int):
 		self.length = length
+
+class RefList:
+	"""Marker: field contains string references to another table's column.
+	In raw YAML, this is a list[str]. The pre-processor resolves these
+	to proper object references in the mature document."""
+	__slots__ = ('key_field',)
+	def __init__(self, key_field: str):
+		self.key_field = key_field  # e.g. "t" for Task.t
 
 # -- type mapping --
 
@@ -129,6 +138,9 @@ def _classify_field(ann):
 		args = get_args(base)
 		if args and _is_forward_ref(args[0]):
 			return ('rel_list', _get_ref_name(args[0]))
+		# list[str] or other scalar list → column with JSON serialization
+		if args and not _is_forward_ref(args[0]):
+			return ('column', base, markers)
 
 	# check for forward reference (FK, many-to-one)
 	if _is_forward_ref(base):
@@ -340,13 +352,29 @@ class Schema:
 				if is_unique:
 					col_kwargs['unique'] = True
 
+				# handle list[str] as JSON-serialized String column
+				is_list_str = (get_origin(base_type) is list and
+					get_args(base_type) and
+					get_args(base_type)[0] is str)
+
+				if is_list_str:
+					col_args.append(String)
+					col_kwargs['nullable'] = True
+					if not has_default:
+						col_kwargs['default'] = '[]'
+					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
+					attrs['__annotations__'][col_name] = Mapped[str]
 				# determine SQLAlchemy type
-				if base_type == dt.datetime:
+				elif base_type == dt.datetime:
 					col_args.append(DateTime(timezone=True))
 					if nullable:
 						col_kwargs['default'] = dt.datetime.utcnow
+					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
+					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type == dt.date:
 					col_args.append(Date())
+					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
+					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type in _TYPE_MAP:
 					sa_type = _TYPE_MAP[base_type]
 					if max_len is not None and sa_type is String:
@@ -355,11 +383,12 @@ class Schema:
 						col_args.append(String)
 					else:
 						col_args.append(sa_type)
+					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
+					attrs['__annotations__'][col_name] = Mapped[base_type]
 				else:
 					col_args.append(String)
-
-				attrs[col_name] = mapped_column(*col_args, **col_kwargs)
-				attrs['__annotations__'][col_name] = Mapped[base_type]
+					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
+					attrs['__annotations__'][col_name] = Mapped[base_type]
 
 			# FK columns for rel_single (many-to-one)
 			for field_name, ref_name in info['rel_singles'].items():
@@ -385,6 +414,35 @@ class Schema:
 					serialize_rules.append(f'-{fieldB}')
 
 			attrs['serialize_rules'] = tuple(serialize_rules)
+
+			# list[str] ref metadata (for pre-processor)
+			ref_list_fields = {}
+			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+				for marker in markers:
+					if isinstance(marker, RefList):
+						ref_list_fields[col_name] = marker.key_field
+			if ref_list_fields:
+				attrs['_ref_list_fields'] = ref_list_fields
+
+			# JSON validators for list[str] fields (phase 6a)
+			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+				is_list_str = (get_origin(base_type) is list and
+					get_args(base_type) and
+					get_args(base_type)[0] is str)
+				if is_list_str:
+					def _make_json_validator(name):
+						@validates(name)
+						def _validator(self, key, value):
+							if isinstance(value, list):
+								return json.dumps(value)
+							if isinstance(value, str):
+								return value
+							if value is None:
+								return '[]'
+							return json.dumps(list(value))
+						_validator.__name__ = f'validates_{name}'
+						return _validator
+					attrs[f'validates_{col_name}'] = _make_json_validator(col_name)
 
 			# datetime validators (phase 6)
 			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():

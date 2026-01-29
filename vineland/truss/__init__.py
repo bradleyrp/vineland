@@ -6,6 +6,10 @@ from .truss import get_yaml
 from .schema import Schema
 from .schema import Unique
 from .schema import MaxLen
+from .schema import RefList
+from .preprocess import resolve_refs
+from .preprocess import expand_plain_lists
+from .preprocess import to_mature_yaml
 
 __all__ = [
 	'TrussBase',
@@ -16,4 +20,8 @@ __all__ = [
 	'Schema',
 	'Unique',
 	'MaxLen',
+	'RefList',
+	'resolve_refs',
+	'expand_plain_lists',
+	'to_mature_yaml',
 ]
