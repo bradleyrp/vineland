@@ -5,7 +5,7 @@
 Schema DSL for Vineland Truss.
 
 Generates full SQLAlchemy models from simple annotated Python classes.
-Output is 100% compatible with the existing truss LSP.
+Output is compatible with the existing truss and associated LSP features.
 
 Usage::
 
@@ -26,9 +26,10 @@ Usage::
 # via anthropic opus 4.5 via claude code
 
 import json
+import sys
 import datetime as dt
 import typing
-from typing import Any, List, get_origin, get_args, Annotated
+from typing import Any, List, dataclass_transform, get_origin, get_args, Annotated
 
 from sqlalchemy import Column
 from sqlalchemy import Boolean
@@ -170,14 +171,26 @@ class Schema:
 		self._table_order = table_order or []
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
+		self._model_map: dict = {}
 
+	@dataclass_transform()
 	def table(self, cls):
 		"""
 		Decorator that stores the original class as a blueprint.
-		Returns the class unmodified.
+		Returns the class with a guarded __new__ that raises until
+		  schema.base() is called, then delegates to the real model.
 		"""
+		schema_ref = self
+		name = cls.__name__
+		def _guard_new(cls, *args, **kwargs):
+			model = schema_ref._model_map.get(name)
+			if model is not None:
+				return model(*args, **kwargs)
+			raise RuntimeError(
+				f"{name} cannot be instantiated before schema.base() is called")
+		cls.__new__ = _guard_new
 		self._blueprints.append(cls)
-		self._blueprint_map[cls.__name__] = cls
+		self._blueprint_map[name] = cls
 		return cls
 
 	def base(self):
@@ -331,7 +344,8 @@ class Schema:
 			attrs['__annotations__']['id'] = Mapped[int]
 
 			# columns
-			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+			for col_name, (base_type, markers, has_default, default_val) \
+				in info['columns'].items():
 				col_kwargs: dict[str, Any] = {}
 				col_args = []
 
@@ -417,7 +431,8 @@ class Schema:
 
 			# list[str] ref metadata (for pre-processor)
 			ref_list_fields = {}
-			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+			for col_name, (base_type, markers, has_default, default_val) \
+				in info['columns'].items():
 				for marker in markers:
 					if isinstance(marker, RefList):
 						ref_list_fields[col_name] = marker.key_field
@@ -425,7 +440,8 @@ class Schema:
 				attrs['_ref_list_fields'] = ref_list_fields
 
 			# JSON validators for list[str] fields (phase 6a)
-			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+			for col_name, (base_type, markers, has_default, default_val) \
+				in info['columns'].items():
 				is_list_str = (get_origin(base_type) is list and
 					get_args(base_type) and
 					get_args(base_type)[0] is str)
@@ -442,10 +458,12 @@ class Schema:
 							return json.dumps(list(value))
 						_validator.__name__ = f'validates_{name}'
 						return _validator
-					attrs[f'validates_{col_name}'] = _make_json_validator(col_name)
+					attrs[f'validates_{col_name}'] = \
+						_make_json_validator(col_name)
 
 			# datetime validators (phase 6)
-			for col_name, (base_type, markers, has_default, default_val) in info['columns'].items():
+			for col_name, (base_type, markers, has_default, default_val) \
+				in info['columns'].items():
 				if base_type == dt.datetime:
 					# create validator function
 					def _make_validator(name):
@@ -470,11 +488,19 @@ class Schema:
 								return value
 						_validator.__name__ = f'validates_{name}'
 						return _validator
-					attrs[f'validates_{col_name}'] = _make_date_validator(col_name)
+					attrs[f'validates_{col_name}'] = \
+						_make_date_validator(col_name)
 
 			# create the class via type()
 			new_cls = type(class_name, (Base,), attrs)
 			created_classes[class_name] = new_cls
+			self._model_map[class_name] = new_cls
+
+			# rebind the original blueprint name in its defining module
+			#   so the decorated class becomes the SQLAlchemy model
+			module = sys.modules.get(bp.__module__)
+			if module is not None:
+				setattr(module, class_name, new_cls)
 
 		# now add relationships (after all classes exist for forward refs)
 		for classA, fieldA, classB, fieldB in one_to_many:
@@ -486,7 +512,8 @@ class Schema:
 				back_populates=fieldB,
 				cascade="all, delete-orphan",)
 			setattr(clsA, fieldA, rel_owner)
-			clsA.__annotations__[fieldA] = Mapped[list[typing.ForwardRef(classB)]]
+			clsA.__annotations__[fieldA] = \
+				Mapped[list[typing.ForwardRef(classB)]]
 			# child side: single relationship
 			rel_child = relationship(
 				classA,
