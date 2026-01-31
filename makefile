@@ -108,8 +108,8 @@ cleanall:
 		rm -rf ./$(LOCAL_VENV) ; \
 		rm -rf ./${NAME}.egg-info ; \
 		rm -rf build dist ; \
-		find . -name __pycache__ -type d -exec rm -rf {} \; || : ; \
-		find . -name "*.pyc" -type f -exec rm {} \; || : ; fi
+		find . -name __pycache__ -type d -prune -exec rm -rf {} \; || : ; \
+		find . -name "*.pyc" -type f -prune -exec rm {} \; || : ; fi
 
 ### FEATURE: virtual environment profile hooks
 
@@ -120,14 +120,22 @@ cleanall:
 define AUTOCOMPLETE_HOOKS
 autoload -Uz compinit && compinit
 eval $$(_VV_COMPLETE=zsh_source ${CLI_HOOK})
-mkdir -p ${CONFIG_PATH}
 _VV_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
 source ${CONFIG_COMPLETION}
 endef
 export AUTOCOMPLETE_HOOKS
 
 # update the profile
+# also prepare a config path once here
 FORCE: ;
 $(LOCAL_VENV)/etc/profile.zsh: FORCE
 	@mkdir -p $(LOCAL_VENV)/etc
-	@echo "$$AUTOCOMPLETE_HOOKS" >> $(LOCAL_VENV)/etc/profile.zsh
+	@mkdir -p ${CONFIG_PATH}
+	@echo "$$AUTOCOMPLETE_HOOKS" > $(LOCAL_VENV)/etc/profile.zsh
+
+### FEATURE: bloat checks
+.PHONY: lint
+lint:
+	flake8 vineland/ --max-complexity 15 --select=C901
+	vulture vineland/ --min-confidence 80
+	pylint vineland/ --disable=all --enable=duplicate-code 
