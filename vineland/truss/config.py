@@ -20,6 +20,11 @@ from vineland import datastore
 from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import alchemy_session
 
+from typing import Annotated
+from vineland.truss.schema import Schema
+from vineland.truss.schema import Unique
+from vineland.truss.schema import RefList
+
 logger = logging.getLogger(__name__)
 
 yaml = YAML()
@@ -31,36 +36,26 @@ use_yaml_null_explicit(yaml)
 class Base:
 	pass
 
-class TrussConfig(Base):
+schema = Schema()
+
+@schema.table
+class TrussConfig:
 	__tablename__ = "vineland_truss_config"
-	id: Mapped[int] = mapped_column(Integer, primary_key=True)
-	store: Mapped[List['TrussStore']] = relationship(
-		back_populates="config", cascade="all, delete-orphan")
-	serialize_rules = ('-id',)
+	store: list["TrussStore"]
 
-	def get_store(self,name=None,path=None):
-		if (name is None) == (path is None):
-			raise Exception(
-				f'supply either name or path, name={name}, path={path}')
-		if name is not None:
-			candidates = [i for i in self.store if i.name == name]
-			if len(candidates) == 0:
-				raise Exception(f'cannot find store named {name}')
-			elif len(candidates) > 1:
-				raise AssertionError(f'name collision: {name}')
-			return candidates[0]
-		if path is not None:
-			raise NotImplementedError
-
-class TrussStore(Base):
+@schema.table
+class TrussStore:
 	__tablename__ = "vineland_truss_store"
-	path: Mapped[str] = mapped_column(String,primary_key=True)
-	name: Mapped[str] = mapped_column(String,nullable=True)
-	# link up to the config
-	config_id: Mapped[int] = mapped_column(
-		ForeignKey("vineland_truss_config.id"))
-	config: Mapped['TrussConfig'] = relationship(back_populates="store")
-	serialize_rules = ('-config','-config_id')
+	name: Annotated[str, Unique]
+	path: str = None  # pyright: ignore[reportAssignmentType]
+	schema: str = None  # pyright: ignore[reportAssignmentType]
+
+Base = schema.base()
+
+tc = TrussConfig(store=[])
+ts = TrussStore(
+	name='sandbox',
+	path='~/worker/sandbox',)
 
 ### UTILITY
 
