@@ -10,3 +10,5 @@ __pycache__
 vl.sublime-workspace
 # ignore the default "vv interact" target
 dev.py
+# ignore build directory
+build/
