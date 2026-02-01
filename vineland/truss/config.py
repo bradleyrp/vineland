@@ -5,25 +5,15 @@ import os
 import io
 from pathlib import Path
 import logging
-from typing import List
 from typing import Any
+from typing import Annotated
 from functools import wraps
-from sqlalchemy import Integer
-from sqlalchemy import String
-from sqlalchemy import ForeignKey
-from sqlalchemy.orm import Mapped
-from sqlalchemy.orm import mapped_column
-from sqlalchemy.orm import relationship
 from ruamel.yaml import YAML
-from vineland import truss_base
 from vineland import datastore
 from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import alchemy_session
-
-from typing import Annotated
-from vineland.truss.schema import Schema
+from vineland.truss.schema import truss
 from vineland.truss.schema import Unique
-from vineland.truss.schema import RefList
 
 logger = logging.getLogger(__name__)
 
@@ -32,30 +22,21 @@ use_yaml_null_explicit(yaml)
 
 ### DATABASE
 
-@truss_base
+@truss
 class Base:
 	pass
 
-schema = Schema()
-
-@schema.table
+@Base.table
 class TrussConfig:
 	__tablename__ = "vineland_truss_config"
 	store: list["TrussStore"]
 
-@schema.table
+@Base.table
 class TrussStore:
 	__tablename__ = "vineland_truss_store"
 	name: Annotated[str, Unique]
-	path: str = None  # pyright: ignore[reportAssignmentType]
-	schema: str = None  # pyright: ignore[reportAssignmentType]
-
-Base = schema.base()
-
-tc = TrussConfig(store=[])
-ts = TrussStore(
-	name='sandbox',
-	path='~/worker/sandbox',)
+	path: str = None
+	schema: str = None
 
 ### UTILITY
 
@@ -73,7 +54,6 @@ def truss_store_init(*,path,name,conf=None):
 		config = read_config(conf=config_fn)
 		store = TrussStore(
 			path=str(path.absolute()),
-			config=config,
 			name=name,)
 		session.add(config)
 		session.add(store)

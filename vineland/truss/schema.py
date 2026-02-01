@@ -9,18 +9,18 @@ Output is compatible with the existing truss and associated LSP features.
 
 Usage::
 
-	from vineland.truss.schema import Schema, Unique, MaxLen
+	from vineland.truss.schema import truss, Unique, MaxLen
 	from typing import Annotated
 	import datetime as dt
 
-	schema = Schema(table_order=['author', 'tag', 'article_tag'])
+	@truss
+	class Base:
+		pass
 
-	@schema.table
+	@Base.table
 	class Author:
 		name: Annotated[str, Unique, MaxLen(120)]
 		article: list["Article"]
-
-	Base = schema.base()
 """
 
 # via anthropic opus 4.5 via claude code
@@ -577,3 +577,53 @@ class Schema:
 
 		# phase 7: return Base
 		return Base
+
+
+class _TrussBaseMeta(type):
+	"""
+	Metaclass that provides a truss_schema decorator on subclasses
+	  and lazily generates the SQLAlchemy base.
+	"""
+
+	def __init__(cls, name, bases, namespace):
+		super().__init__(name, bases, namespace)
+		table_order = namespace.get('_table_order', [])
+		cls._schema = Schema(table_order=table_order)
+		cls._real_base = None
+
+	@property
+	def table(cls):
+		"""decorator to register a table with this base."""
+		return cls._schema.table
+
+	def _finalize(cls):
+		"""generate the real SQLAlchemy base from collected blueprints."""
+		if cls._real_base is None:
+			cls._real_base = cls._schema.base()
+		return cls._real_base
+
+	def __getattr__(cls, name):
+		if name in ('_schema', '_real_base', 'table'):
+			raise AttributeError(name)
+		real = cls._finalize()
+		return getattr(real, name)
+
+
+def truss(cls):
+	"""
+	Class decorator that converts a plain class into a truss base.
+
+	Usage::
+
+		@truss
+		class Base:
+			pass
+
+		@Base.table
+		class Author:
+			name: Annotated[str, Unique, MaxLen(120)]
+			article: list["Article"]
+	"""
+	namespace = {k: v for k, v in cls.__dict__.items()
+		if not k.startswith('__')}
+	return _TrussBaseMeta(cls.__name__, (), namespace)
