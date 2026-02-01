@@ -21,13 +21,11 @@
                 "enabled": true,
                 "settings":
                 {
-                    // currently using pycodestyle and flake8
-                    //   see setup.cfg for ignored warnings
+                    // linting handled by LSP-ruff, see pyproject.toml
                     "pylsp.plugins.jedi.environment": "./.venv/",
-                    "pylsp.plugins.pycodestyle.enabled": true,
-                    // we can complement the setup.cfg ignore items here
-                    "pylsp.plugins.pycodestyle.ignore": [],
-                    "pylsp.plugins.flake8.enabled": true,
+                    // ruff supplants pycodestyle, flake8, pyflakes
+                    "pylsp.plugins.pycodestyle.enabled": false,
+                    "pylsp.plugins.flake8.enabled": false,
                     // note our current install does not include dependencies:
                     //   rope, autopep8, yapf
                     // disfavored plugins follow
@@ -39,6 +37,7 @@
                     //   it installs many many warnings
                     "pylsp.plugins.pylint.enabled": false,
                     "pylsp.plugins.pyflakes.enabled": false,
+                    // mypy catches ORM-related issues versus pyright
                     "pylsp.plugins.mypy.enabled": true,
                 },
             },
