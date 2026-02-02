@@ -735,8 +735,11 @@ class PullDiagnosticServer(LanguageServer):
 
 		logger.debug('starting yaml_validator load')
 		with Session(self.state.engine,expire_on_commit=True) as session:
+			logger.critical(document.source)
 			data = self.state.yaml.load(
 				document.source)
+			logger.critical(data)
+			logger.critical('DUNZO')
 
 		# build an index or special catalog of the document
 		catalog_y = CatalogYAML(raw=data_raw,alt=data,doc=document)
@@ -886,7 +889,9 @@ def workspace_diagnostic_bare(
 	return types.WorkspaceDiagnosticReport(items=items)
 
 def completions_bare(params: types.CompletionParams):
-	raise NotImplementedError('under development')
+	"""
+	Lookup database rows to help with completions.
+	"""
 	document = server.workspace.get_text_document(params.text_document.uri)
 	current_line = document.lines[params.position.line].rstrip('\n')
 	# FEATURE: autocomplete a yaml tag with a template
@@ -900,6 +905,9 @@ def completions_bare(params: types.CompletionParams):
 		#   a "c" symbol to distinguish it
 		# apparently using an identical label as the LSP-yaml autocomplete will
 		#   override the identity autocomplete and allow us to use the template
+
+		logger.critical(f'HIIIIIIIII triggered: {state.index}')
+
 		return [types.CompletionItem(
 			label=f'!{key}',
 			# create a blank object for each type

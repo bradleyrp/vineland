@@ -9,27 +9,26 @@ Output is compatible with the existing truss and associated LSP features.
 
 Usage::
 
-	from vineland.truss.schema import truss, Unique, MaxLen
+	from vineland.truss.schema import TrussBase, Unique, MaxLen
 	from typing import Annotated
 	import datetime as dt
 
-	@truss
-	class Base:
+	class Base(TrussBase):
 		pass
 
-	@Base.table
-	class Author:
+	class Author(Base):
 		name: Annotated[str, Unique, MaxLen(120)]
 		article: list["Article"]
 """
 
-# via anthropic opus 4.5 via claude code
+# note this feature via anthropic opus 4.5 via claude code
 
 import json
 import sys
 import datetime as dt
 import typing
-from typing import Any, List, dataclass_transform, get_origin, get_args, Annotated
+from typing import (
+	Any, List, dataclass_transform, get_origin, get_args, Annotated,)
 
 from sqlalchemy import Column
 from sqlalchemy import Boolean
@@ -46,7 +45,6 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.orm import validates
 
 from vineland.truss.truss import truss_base
-
 
 # -- marker types for column constraints --
 
@@ -81,7 +79,6 @@ _TYPE_MAP = {
 	bool: Boolean,
 }
 
-
 def _snake_case(name: str) -> str:
 	"""Convert CamelCase to snake_case."""
 	out = []
@@ -91,11 +88,9 @@ def _snake_case(name: str) -> str:
 		out.append(ch.lower())
 	return ''.join(out)
 
-
 def _is_forward_ref(tp) -> bool:
 	"""Check if a type is a forward reference (string annotation)."""
 	return isinstance(tp, (str, typing.ForwardRef))
-
 
 def _get_ref_name(tp) -> str:
 	"""Extract the class name from a forward reference."""
@@ -104,7 +99,6 @@ def _get_ref_name(tp) -> str:
 	if isinstance(tp, typing.ForwardRef):
 		return tp.__forward_arg__
 	return tp.__name__
-
 
 def _resolve_annotation(ann):
 	"""
@@ -121,7 +115,6 @@ def _resolve_annotation(ann):
 		markers = list(args[1:])
 		return base, markers
 	return ann, markers
-
 
 def _classify_field(ann):
 	"""
@@ -150,7 +143,6 @@ def _classify_field(ann):
 	# otherwise it is a column
 	return ('column', base, markers)
 
-
 class Schema:
 	"""
 	DSL for generating SQLAlchemy models compatible with Vineland Truss.
@@ -167,7 +159,7 @@ class Schema:
 		Base = schema.base()
 	"""
 
-	def __init__(self, *, table_order: List[str] = None):
+	def __init__(self, *, table_order: List[str] | None = None):
 		self._table_order = table_order or []
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
@@ -197,20 +189,20 @@ class Schema:
 		"""
 		Generate all SQLAlchemy models and return a truss-compatible Base.
 		"""
-		# Phase 1: Create Base via truss_base
+		# phase 1: Create Base via truss_base
 		base_attrs = {}
 		if self._table_order:
 			base_attrs['_table_order'] = self._table_order
 		BaseDef = type('Base', (), base_attrs)
 		Base = truss_base(BaseDef)
 
-		# Phase 2: Classify annotations for each blueprint
+		# phase 2: Classify annotations for each blueprint
 		blueprints_info = {}
 		for bp in self._blueprints:
 			table_name = _snake_case(bp.__name__)
 			# get annotations from the class dict directly to preserve
 			# forward references as strings
-			annotations = (bp.__annotations__.copy() 
+			annotations = (bp.__annotations__.copy()
 				if hasattr(bp, '__annotations__') else {})
 			defaults = {}
 			for key in annotations:
@@ -255,7 +247,7 @@ class Schema:
 		many_to_many = []
 		# auto fk: list ref with no back-reference on the other side
 		# (owner_class, owner_field, child_class)
-		auto_fk = []  
+		auto_fk = []
 
 		processed_pairs = set()
 
@@ -439,6 +431,17 @@ class Schema:
 			if ref_list_fields:
 				attrs['_ref_list_fields'] = ref_list_fields
 
+			# unique field names (for query-first upsert)
+			unique_fields = []
+			for col_name, (base_type, markers, has_default, default_val) \
+				in info['columns'].items():
+				for marker in markers:
+					if marker is Unique or (isinstance(marker, type) and
+						issubclass(marker, Unique)):
+						unique_fields.append(col_name)
+			if unique_fields:
+				attrs['_unique_fields'] = unique_fields
+
 			# JSON validators for list[str] fields (phase 6a)
 			for col_name, (base_type, markers, has_default, default_val) \
 				in info['columns'].items():
@@ -548,6 +551,14 @@ class Schema:
 			setattr(clsChild, _snake_case(owner_class), rel_child)
 			clsChild.__annotations__[_snake_case(owner_class)] = Mapped[
 				typing.ForwardRef(owner_class)]
+			# exclude auto-generated back-reference and FK from serialization
+			#   so the child does not duplicate the parent relationship that
+			#   is already implicit from nesting
+			back_ref_name = _snake_case(owner_class)
+			prev_rules = list(clsChild.serialize_rules)
+			prev_rules.append(f'-{back_ref_name}')
+			prev_rules.append(f'-{fk_col_name}')
+			clsChild.serialize_rules = tuple(prev_rules)
 
 		for classA, fieldA, classB, fieldB in many_to_many:
 			tableA = class_to_table[classA]
@@ -578,23 +589,47 @@ class Schema:
 		# phase 7: return Base
 		return Base
 
-
+@dataclass_transform()
 class _TrussBaseMeta(type):
 	"""
-	Metaclass that provides a truss_schema decorator on subclasses
-	  and lazily generates the SQLAlchemy base.
+	Metaclass that auto-registers subclasses as table blueprints and
+	  lazily finalizes the SQLAlchemy base on attribute access.
 	"""
 
 	def __init__(cls, name, bases, namespace):
 		super().__init__(name, bases, namespace)
-		table_order = namespace.get('_table_order', [])
-		cls._schema = Schema(table_order=table_order)
-		cls._real_base = None
-
-	@property
-	def table(cls):
-		"""decorator to register a table with this base."""
-		return cls._schema.table
+		if not bases:
+			# TrussBase itself — mark it as the library base
+			cls._is_truss_lib_base = True
+			return
+		# direct subclass of TrussBase is the root (schema owner)
+		is_root = any(
+			'_is_truss_lib_base' in b.__dict__ for b in bases)
+		if is_root:
+			table_order = namespace.get('_table_order', [])
+			cls._schema = Schema(table_order=table_order)
+			cls._real_base = None
+		else:
+			# table subclass — find the root, register as a blueprint,
+			#   and install a __new__ that auto-finalizes on first
+			#   instantiation
+			root = None
+			for b in bases:
+				if hasattr(b, '_schema'):
+					root = b
+					break
+			if root is None:
+				return
+			root._schema.table(cls)
+			original_name = name
+			def _auto_new(inner_cls, *args, **kwargs):
+				root._finalize()
+				model = root._schema._model_map.get(original_name)
+				if model is not None:
+					return model(*args, **kwargs)
+				raise RuntimeError(
+					f"{original_name} cannot be instantiated")
+			cls.__new__ = _auto_new
 
 	def _finalize(cls):
 		"""generate the real SQLAlchemy base from collected blueprints."""
@@ -603,27 +638,26 @@ class _TrussBaseMeta(type):
 		return cls._real_base
 
 	def __getattr__(cls, name):
-		if name in ('_schema', '_real_base', 'table'):
+		if name in ('_schema', '_real_base'):
+			raise AttributeError(name)
+		# only proxy attribute access for root bases, not table subclasses
+		if '_schema' not in cls.__dict__:
 			raise AttributeError(name)
 		real = cls._finalize()
 		return getattr(real, name)
 
-
-def truss(cls):
+class TrussBase(metaclass=_TrussBaseMeta):
 	"""
-	Class decorator that converts a plain class into a truss base.
+	Base class for the truss schema DSL.
+	Tables are registered by subclassing a TrussBase subclass.
 
 	Usage::
 
-		@truss
-		class Base:
+		class Base(TrussBase):
 			pass
 
-		@Base.table
-		class Author:
+		class Author(Base):
 			name: Annotated[str, Unique, MaxLen(120)]
 			article: list["Article"]
 	"""
-	namespace = {k: v for k, v in cls.__dict__.items()
-		if not k.startswith('__')}
-	return _TrussBaseMeta(cls.__name__, (), namespace)
+	pass

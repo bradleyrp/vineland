@@ -7,6 +7,7 @@ from .schema import Schema
 from .schema import Unique
 from .schema import MaxLen
 from .schema import RefList
+from .db import TrussDB
 from .preprocess import resolve_refs
 from .preprocess import expand_plain_lists
 from .preprocess import to_mature_yaml
@@ -21,6 +22,7 @@ __all__ = [
 	'Unique',
 	'MaxLen',
 	'RefList',
+	'TrussDB',
 	'resolve_refs',
 	'expand_plain_lists',
 	'to_mature_yaml',

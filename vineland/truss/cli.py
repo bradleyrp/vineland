@@ -112,15 +112,13 @@ def lspmon_cli() -> None:
 @click.option('-p','--path',
 	type=click.Path(exists=False, path_type=Path),
 	required=True)
-@click.option('-c','--conf',default=None,
-	type=click.Path(exists=False, path_type=Path))
 @click.option('-n','--name', default=None, type=str)
 @debugger_click
-def init_cli(path,*,conf,name,):
+def init_cli(path,*,name):
 	"""
 	Initialize a truss store via command line.
 	"""
-	return truss_store_init(path=path,name=name,conf=conf)
+	return truss_store_init(path=path,name=name)
 
 @cli.command('sandbox')
 @click.option('--path','-p',
