@@ -12,6 +12,7 @@ dynamic = ["version"]
 dependencies = [
     "click",
     "ruamel.yaml",
+    "types-ruamel-yaml",
     "psutil",
     # heavy general requirements
     "numpy",
@@ -26,6 +27,10 @@ dependencies = [
     "flake8",
     "pylint",
     "vulture",
+    # type checking
+    "pyright",
+    "mypy",
+    "ruff",
 ]
 
 [project.scripts]
@@ -46,10 +51,6 @@ select = ["E", "W"]
 ignore = [
     "W191",  # indentation contains tabs
     "E101",  # indentation contains mixed spaces and tabs
-    "E122",  # continuation line missing indentation or outdented
-    "E123",  # closing bracket does not match indentation
-    "E126",  # continuation line over-indented for hanging indent
-    "E128",  # continuation line under-indented for visual indent
     "E226",  # missing whitespace around arithmetic operator
     "E231",  # missing whitespace after ','
     "E266",  # too many leading '#' for block comment
@@ -60,10 +61,7 @@ ignore = [
     "E306",  # expected 1 blank line before a nested definition
     "E722",  # do not use bare 'except'
     "E741",  # ambiguous variable name
-    "W504",  # line break after binary operator
     "E117",  # over-indented
-    "E125",  # continuation line indentation
-    "E704",  # multiple statements on one line (def)
 ]
 
 [tool.pyright]
@@ -85,3 +83,6 @@ enabled = true
 live_mode = true
 strict = true
 exclude = ["tests/*"]
+
+[tool.mypy]                                                                                            
+disable_error_code = ["annotation-unchecked"]
