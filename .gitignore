@@ -6,3 +6,5 @@ vineland/_version.py
 *.pyc
 __pycache__
 *.egg-info
+# ignore failsafe backup
+.backup
