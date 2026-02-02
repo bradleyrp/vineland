@@ -9,6 +9,6 @@ __pycache__
 # ignore sublime text workspace
 vl.sublime-workspace
 # ignore the default "vv interact" target
-dev.py
+dev*.py
 # ignore build directory
 build/
