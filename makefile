@@ -145,3 +145,18 @@ lint:
 	flake8 vineland/ --max-complexity 15 --select=C901
 	vulture vineland/ --min-confidence 80
 	pylint vineland/ --disable=all --enable=duplicate-code 
+
+### FEATURE: failsafe backup
+
+.PHONY: failsafe
+failsafe:
+	rsync -av \
+	--delete \
+	--exclude='.venv' \
+	--exclude='.backup' \
+	--exclude='.mypy_cache' \
+	--exclude='.ruff_cache' \
+	--exclude='vineland.egg-info' \
+	--exclude='__pycache__' \
+	--exclude='*.pyc' \
+	./ ./.backup/

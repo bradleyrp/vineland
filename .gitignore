@@ -12,3 +12,5 @@ vl.sublime-workspace
 dev*.py
 # ignore build directory
 build/
+# ignore failsafe backup
+.backup
