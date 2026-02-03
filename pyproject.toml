@@ -33,6 +33,10 @@ dependencies = [
     "ruff",
 ]
 
+# note you can develop in tandem by linking dependent to vineland
+#   [tool.uv.sources]
+#   vineland = { path = "path/to/fineland", editable = true }  
+
 [project.scripts]
 vv = "vineland.__main__:cli_hook"
 
