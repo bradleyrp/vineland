@@ -8,3 +8,5 @@ __pycache__
 *.egg-info
 # ignore failsafe backup
 .backup
+# ignore tooling caches
+.mypy_cache
