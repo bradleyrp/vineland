@@ -8,3 +8,7 @@ __pycache__
 *.egg-info
 # ignore sublime text workspace
 vl.sublime-workspace
+# ignore failsafe backup
+.backup
+# ignore tooling caches
+.mypy_cache
