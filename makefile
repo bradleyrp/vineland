@@ -68,9 +68,17 @@ test:
 ### ENVIRONMENT
 
 .PHONY: install
+# use uv to link editable packages via tool.uv.sources in pyproject.toml
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
-	$(call execute_in_env, python -m ensurepip --default-pip)
-	$(call execute_in_env, python -m pip install -U -e '.')
+	@if [ -x "$$(command -v uv)" ]; then \
+		set -x; uv pip install -U -e '.'; \
+	else \
+		source ./$(LOCAL_VENV)/bin/activate && \
+		python -m ensurepip --default-pip && \
+		python -m pip install -U -e '.'; \
+	fi
+	@echo "installing custom osp for use with spack python"
+	cp -av native/osp $(LOCAL_VENV)/bin
 
 .PHONY: check
 check:
