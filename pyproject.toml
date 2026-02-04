@@ -16,6 +16,7 @@ dependencies = [
     # heavy general requirements
     "numpy",
     # vineland/truss
+    "json-five",
     "sqlalchemy",
     "sqlalchemy-serializer",
     # vineland/truss/lsp.py
@@ -26,6 +27,7 @@ dependencies = [
     "flake8",
     "pylint",
     "vulture",
+    "pyright",
 ]
 
 [project.scripts]

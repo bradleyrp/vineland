@@ -70,7 +70,7 @@ test:
 .PHONY: install
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
 	$(call execute_in_env, python -m ensurepip --default-pip)
-	$(call execute_in_env, python -m pip install -U -e '.')
+	$(call execute_in_env, pip install -U -e '.')
 
 .PHONY: check
 check:
@@ -115,8 +115,8 @@ cleanall:
 
 # tab completion hooks for the profile
 #   via https://click.palletsprojects.com/en/8.1.x/shell-completion/
-#   align the use of ~/.config/vineland with other vineland features
 #   note that this is activated by go.sh but not standard venv activation
+#   note when adapting this you must use the project.scripts name below
 define AUTOCOMPLETE_HOOKS
 autoload -Uz compinit && compinit
 eval $$(_VV_COMPLETE=zsh_source ${CLI_HOOK})

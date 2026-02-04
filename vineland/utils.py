@@ -2,6 +2,7 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 import io
+import re
 import sys
 import subprocess
 import importlib.util

@@ -43,6 +43,9 @@ from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import validates
+from ruamel.yaml import YAML
+
+from vineland import datastore
 
 from vineland.truss.truss import truss_base
 
@@ -164,6 +167,31 @@ class Schema:
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
 		self._model_map: dict = {}
+		self._custom_tags: list[tuple[str, str]] = []
+
+	@property
+	def tags(self):
+		"""return the yaml tags implied by registered tables and custom tags."""
+		tags = [f'!{_snake_case(bp.__name__)}' for bp in self._blueprints]
+		tags.extend(tag for tag, _ in self._custom_tags)
+		return tags
+
+	@property
+	def yaml_custom_tags(self):
+		"""return tags formatted for the LSP-yaml customTags setting.
+		  schema-derived tags use the mapping type. custom tags carry
+		  their own type."""
+		tags = [f'!{_snake_case(bp.__name__)} mapping'
+			for bp in self._blueprints]
+		tags.extend(f'{tag} {yaml_type}'
+			for tag, yaml_type in self._custom_tags)
+		return tags
+
+	def register_tag(self, tag: str, yaml_type: str = 'mapping'):
+		"""register a custom yaml tag with this schema."""
+		if not tag.startswith('!'):
+			tag = f'!{tag}'
+		self._custom_tags.append((tag, yaml_type))
 
 	@dataclass_transform()
 	def table(self, cls):
@@ -661,3 +689,15 @@ class TrussBase(metaclass=_TrussBaseMeta):
 			article: list["Article"]
 	"""
 	pass
+
+def truss_load(filename,use_lock=False):
+	"""
+	Supervised loading of truss objects:
+	"""
+	opener = datastore if use_lock else open
+	yaml = YAML()
+	with opener(filename) as fp:
+		data = yaml.load(fp.read())
+	if data._exception_report:
+		raise error
+	return data

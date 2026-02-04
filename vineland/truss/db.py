@@ -20,6 +20,7 @@ Usage::
 
 import logging
 from sqlalchemy import create_engine
+from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,7 @@ class TrussDB:
 	def __init__(self, Base, root):
 		self._Base = Base
 		self._root = root
+		self._config_fn = getattr(root, '_truss_config_fn', None)
 		self._engine = None
 		self._session = None
 
@@ -142,7 +144,57 @@ class TrussDB:
 		else:
 			getattr(parent, field).append(obj)
 
-		self._session.commit()
+		try:
+			self._session.commit()
+		except sqlalchemy_exc.IntegrityError as e:
+			self._session.rollback()
+			source = self._config_fn or 'unknown'
+			# infer which column caused the conflict from the sqlite
+			#   error message, which has the form:
+			#   UNIQUE constraint failed: table.column
+			detail = ''
+			orig_msg = str(e.orig) if e.orig else ''
+			if 'UNIQUE constraint failed:' in orig_msg:
+				suffix = orig_msg.split('UNIQUE constraint failed:')[1]
+				# parse table.column pairs
+				conflict_cols = [
+					part.strip().split('.')[-1]
+					for part in suffix.split(',')]
+				# query for the existing row that holds the conflicting value
+				for col_name in conflict_cols:
+					new_val = getattr(obj, col_name, None)
+					if new_val is None:
+						continue
+					match = (self._session
+						.query(cls)
+						.filter_by(**{col_name: new_val})
+						.first())
+					if match is None:
+						continue
+					# report which fields differ between the existing
+					#   row and the incoming object
+					diffs = []
+					mapper = cls.__mapper__
+					for col in mapper.columns:
+						ck = col.key
+						if ck == 'id' or ck.endswith('_id'):
+							continue
+						old_v = getattr(match, ck, None)
+						new_v = getattr(obj, ck, None)
+						if old_v != new_v:
+							diffs.append(
+								f'{ck}: {old_v!r} -> {new_v!r}')
+					if diffs:
+						detail = (
+							f' (conflict on {col_name}={new_val!r},'
+							f' existing row differs: {", ".join(diffs)})')
+					else:
+						detail = (
+							f' (conflict on {col_name}={new_val!r},'
+							f' row already exists with identical values)')
+					break
+			raise Exception(
+				f'integrity error in {source}{detail}: {e}') from None
 
 	def query(self, cls):
 		"""return a TrussQuery for the given model class."""
