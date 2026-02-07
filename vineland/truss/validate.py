@@ -1,0 +1,150 @@
+#!/usr/bin/env python
+# vim: noet:ts=4:sts=4:sw=4
+
+"""
+Shared validation logic for truss YAML documents.
+
+Provides tree traversal and error classification that can be used by the LSP
+and by truss_load for developer-friendly error messages.
+"""
+
+# note this feature partially via anthropic opus 4.5 via claude code, however
+#   it moved this feature from the author contributions in lsp.py to leverage
+#   them for other uses, namely reporting validation errorts to YAML files
+
+from collections.abc import Sequence
+from sqlalchemy import inspect
+from vineland.truss.truss import YAMLAlchemy
+from vineland.truss.truss import YAMLAlchemyPlaceHolder
+from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
+
+class CatalogYAML:
+
+	def __init__(self,raw,alt,doc=None):
+		"""
+		Index a YAML document and note the branches with YAMLAlchemy objects by
+		their path through the tree.
+		"""
+		self.raw = raw
+		self.alt = alt
+		self.doc = doc
+		if self.doc is not None:
+			self.lines = self.doc.source.splitlines()
+		self.leaves = {}
+		self.nodes = {}
+		self.catalog = list(self.catalog_yaml(self.raw))
+		# built a list of intermediate nodes
+		for path,item in self.leaves.items():
+			# a handler elsewhere allows us to delve with attributes, which is
+			#   critical to traversing the tree representation of our YAML doc
+			self.nodes[path] = delve(self.alt,*path)
+		# map the YAML text
+		if self.doc is not None:
+			self.make_yaml_map()
+
+	def catalog_yaml(self,base,path=None):
+		"""
+		Traverse all paths in a nested dictionary.
+		Returns a list of pairs: paths and values.
+		"""
+		if not path:
+			path = []
+		if (isinstance(base,Sequence) and
+			not isinstance(base,str)):
+			for ii,item in enumerate(base):
+				local_path = path[:] + [ii]
+				self.leaves[tuple(local_path)] = item
+				for b in self.catalog_yaml(
+					base=item,
+					path=local_path):
+					yield b
+		elif isinstance(base,dict):
+			for x in base.keys():
+				local_path = path[:] + [x]
+				self.leaves[tuple(local_path)] = base[x]
+				for b in self.catalog_yaml(
+					base=base[x],
+					path=local_path):
+					yield b
+		else:
+			yield tuple(path),base
+
+	def make_yaml_map(self):
+		"""
+		Make a map of the YAML file for reporting errors.
+		"""
+		docpos = {}
+		# loop over all nodes in the tree
+		for path,item in self.nodes.items():
+			if isinstance(item,(YAMLAlchemy,YAMLAlchemyPlaceHolder)):
+				item_raw = delve(self.raw,*path)
+				docpos[path] = item_raw.lc
+		self.annotate = dict(docpos=docpos)
+
+	def get_item_pos(self,path):
+		"""
+		Identify a specific YAML object inside a YAML document so we can report
+		an error that pertains to the entire object.
+		"""
+		lc = self.annotate['docpos'][path]
+		# return the first line for the item, rather than displaying the entire
+		#   item. we find this can be more concise
+		return lc.line, 0, lc.line, len(self.lines[lc.line])
+
+	def get_item_key_pos(self,path,key):
+		"""
+		Identify a specific key within a YAML object inside a YAML document so
+		we can report an error that pertains to that key.
+		"""
+		lc = self.annotate['docpos'][path]
+		return lc.data[key]
+
+def collect_errors(catalog,base):
+	"""
+	Walk catalog nodes checking for exception reports and classify each error
+	into missing keys and extra keys.
+
+	Returns a list of structured error dicts with keys: path, tablename,
+	missing, extra, exception, data.
+	"""
+	# compute relationship keys from the base tables
+	joiner = {}
+	for tablename,cls in base.__tables__.items():
+		mapper = inspect(cls)
+		joiner[tablename] = set(mapper.relationships.keys())
+	errors = []
+	for path,item in catalog.nodes.items():
+		exc = getattr(item,'_exception_report',None)
+		if exc:
+			keys_has = set(exc['data'].keys())
+			keys_need = item._columns_required
+			keys_opt = item._columns_all
+			keys_relns = joiner[item.__tablename__]
+			keys_extra = keys_has - keys_need - keys_relns - keys_opt
+			keys_miss = keys_need - keys_has
+			if keys_miss or keys_extra:
+				errors.append(dict(
+					path=path,
+					tablename=item.__tablename__,
+					missing=keys_miss,
+					extra=keys_extra,
+					exception=exc,
+					data=exc['data'],))
+	return errors
+
+def format_errors(errors):
+	"""
+	Format a list of structured error dicts into a human-readable multiline
+	string suitable for terminal output or exception messages.
+	"""
+	lines = ['validation errors in truss document:']
+	for err in errors:
+		path_str = ' > '.join(str(p) for p in err['path'])
+		lines.append(f'  !{err["tablename"]} (path: {path_str}):')
+		if err['missing']:
+			lines.append(
+				f'    missing keys: {", ".join(sorted(err["missing"]))}')
+		if err['extra']:
+			lines.append(
+				f'    invalid keys: {", ".join(sorted(err["extra"]))}')
+	return '\n'.join(lines)

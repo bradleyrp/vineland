@@ -13,7 +13,6 @@ import importlib
 import numpy as np
 import importlib.util
 from typing import Any
-from typing import Sequence
 from ruamel.yaml import YAML
 from pathlib import Path
 from pygls.lsp.server import LanguageServer
@@ -28,6 +27,7 @@ from vineland.truss.truss import YAMLAlchemyPlaceHolder
 from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import make_truss_document
 from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
+from vineland.truss.validate import CatalogYAML
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
 from vineland import import_remote
@@ -558,85 +558,6 @@ def make_yaml_map_flat_bounds(*,data,raw):
 		ll,c = [bounds[key][i] for i in 'lc']
 		bounds[key] = {'s':min(ll),'e':max(ll),}
 	return bounds
-
-class CatalogYAML:
-
-	def __init__(self,raw,alt,doc):
-		"""
-		Index a YAML document and note the branches with YAMLAlchemy objects by
-		their path through the tree.
-		"""
-		self.raw = raw
-		self.alt = alt
-		self.doc = doc
-		self.lines = self.doc.source.splitlines()
-		self.leaves = {}
-		self.nodes = {}
-		self.catalog = list(self.catalog_yaml(self.raw))
-		# built a list of intermediate nodes
-		for path,item in self.leaves.items():
-			# a handler elsewhere allows us to delve with attributes, which is
-			#   critical to traversing the tree representation of our YAML doc
-			self.nodes[path] = delve(self.alt,*path)
-		# map the YAML text
-		self.make_yaml_map()
-
-	def catalog_yaml(self,base,path=None):
-		"""
-		Traverse all paths in a nested dictionary.
-		Returns a list of pairs: paths and values.
-		"""
-		if not path:
-			path = []
-		if (isinstance(base,Sequence) and
-			not isinstance(base,str)):
-			for ii,item in enumerate(base):
-				local_path = path[:] + [ii]
-				self.leaves[tuple(local_path)] = item
-				for b in self.catalog_yaml(
-					base=item,
-					path=local_path):
-					yield b
-		elif isinstance(base,dict):
-			for x in base.keys():
-				local_path = path[:] + [x]
-				self.leaves[tuple(local_path)] = base[x]
-				for b in self.catalog_yaml(
-					base=base[x],
-					path=local_path):
-					yield b
-		else:
-			yield tuple(path),base
-
-	def make_yaml_map(self):
-		"""
-		Make a map of the YAML file for reporting errors.
-		"""
-		docpos = {}
-		# loop over all nodes in the tree
-		for path,item in self.nodes.items():
-			if isinstance(item,(YAMLAlchemy,YAMLAlchemyPlaceHolder)):
-				item_raw = delve(self.raw,*path)
-				docpos[path] = item_raw.lc
-		self.annotate = dict(docpos=docpos)
-
-	def get_item_pos(self,path):
-		"""
-		Identify a specific YAML object inside a YAML document so we can report
-		an error that pertains to the entire object.
-		"""
-		lc = self.annotate['docpos'][path]
-		# return the first line for the item, rather than displaying the entire
-		#   item. we find this can be more concise
-		return lc.line, 0, lc.line, len(self.lines[lc.line])
-
-	def get_item_key_pos(self,path,key):
-		"""
-		Identify a specific key within a YAML object inside a YAML document so
-		we can report an error that pertains to that key.
-		"""
-		lc = self.annotate['docpos'][path]
-		return lc.data[key]
 
 ### LSP PULL SERVER
 
