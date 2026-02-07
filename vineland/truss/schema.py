@@ -154,12 +154,16 @@ class Schema:
 
 		schema = Schema(table_order=['author', 'tag', 'article_tag'])
 
+		class Base(schema.Model):
+			pass
+
 		@schema.table
 		class Author:
 			name: Annotated[str, Unique, MaxLen(120)]
 			article: list["Article"]
 
-		Base = schema.base()
+		# Base lazily finalizes on first attribute access, or you
+		#   can call schema.base() explicitly if preferred
 	"""
 
 	def __init__(self, *, table_order: List[str] | None = None):
@@ -168,6 +172,21 @@ class Schema:
 		self._blueprint_map: dict = {}
 		self._model_map: dict = {}
 		self._custom_tags: list[tuple[str, str]] = []
+		self._finalized_base = None
+		# create a base class suitable for subclassing that lazily
+		#   finalizes the schema on first attribute access
+		schema_ref = self
+		class _LazyBaseMeta(type):
+			def __getattr__(cls, name):
+				real = schema_ref._ensure_base()
+				return getattr(real, name)
+		self.Model = _LazyBaseMeta('SchemaModel', (), {})
+
+	def _ensure_base(self):
+		"""finalize the schema on first use and cache the result."""
+		if self._finalized_base is None:
+			self._finalized_base = self.base()
+		return self._finalized_base
 
 	@property
 	def tags(self):
@@ -347,6 +366,13 @@ class Schema:
 			)
 
 		# phase 5: Build attrs and create classes
+		# collect rel_single fields that are back-references of one-to-many
+		#   pairs so we can exclude them from serialization while keeping
+		#   standalone many-to-one fields visible
+		matched_back_singles = set()
+		for _, _, ref_name, back_field in one_to_many:
+			matched_back_singles.add((ref_name, back_field))
+
 		created_classes = {}
 
 		for bp in self._blueprints:
@@ -435,9 +461,13 @@ class Schema:
 			# serialize_rules
 			serialize_rules = ['-id']
 
-			# FK fields (many-to-one): exclude the relationship and FK column
+			# FK fields (many-to-one): exclude only back-references that are
+			#   the child side of a matched one-to-many pair. standalone
+			#   many-to-one fields are kept for serialization
 			for field_name in info['rel_singles']:
-				serialize_rules.append(f'-{field_name}')
+				if (class_name, field_name) in matched_back_singles:
+					serialize_rules.append(f'-{field_name}')
+				# always exclude the raw FK column
 				serialize_rules.append(f'-{field_name}_id')
 
 			# M-N list fields: exclude
@@ -614,6 +644,22 @@ class Schema:
 			clsB.__annotations__[fieldB] = Mapped[
 				list[typing.ForwardRef(classA)]]
 
+		# standalone rel_single fields (many-to-one with no back-reference)
+		#   the FK column is already created in phase 5 but the relationship
+		#   attribute is missing, so the constructor rejects the keyword
+		matched_singles = set()
+		for classA, fieldA, classB, fieldB in one_to_many:
+			matched_singles.add((classB, fieldB))
+		for class_name, info in by_class.items():
+			for field_name, ref_name in info['rel_singles'].items():
+				if (class_name, field_name) in matched_singles:
+					continue
+				cls = created_classes[class_name]
+				rel = relationship(ref_name)
+				setattr(cls, field_name, rel)
+				cls.__annotations__[field_name] = Mapped[
+					typing.ForwardRef(ref_name)]
+
 		# phase 7: return Base
 		return Base
 
@@ -658,6 +704,23 @@ class _TrussBaseMeta(type):
 				raise RuntimeError(
 					f"{original_name} cannot be instantiated")
 			cls.__new__ = _auto_new
+			# eagerly register a placeholder yaml constructor for this
+			#   tag so that yaml.load() triggers finalization on demand
+			#   without requiring an explicit call to base()
+			tag = f'!{_snake_case(name)}'
+			_root_ref = root
+			_name_ref = original_name
+			def _placeholder_constructor(constructor, node,
+				_root=_root_ref, _tag=tag, _name=_name_ref):
+				_root._finalize()
+				model = _root._schema._model_map.get(_name)
+				if model is not None:
+					return model.from_yaml(constructor, node)
+				raise RuntimeError(
+					f"{_name} has no finalized model")
+			from vineland.truss.truss import get_yaml
+			get_yaml().Constructor.add_constructor(
+				tag, _placeholder_constructor)
 
 	def _finalize(cls):
 		"""generate the real SQLAlchemy base from collected blueprints."""
