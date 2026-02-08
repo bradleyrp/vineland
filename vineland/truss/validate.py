@@ -52,6 +52,8 @@ class CatalogYAML:
 			self.lines = self.doc.source.splitlines()
 		self.leaves = {}
 		self.nodes = {}
+		# include the root object so we can check it for errors
+		self.nodes[()] = self.alt
 		self.catalog = list(self.catalog_yaml(self.raw))
 		# built a list of intermediate nodes
 		for path,item in self.leaves.items():
@@ -97,7 +99,7 @@ class CatalogYAML:
 		# loop over all nodes in the tree
 		for path,item in self.nodes.items():
 			if isinstance(item,(YAMLAlchemy,YAMLAlchemyPlaceHolder)):
-				item_raw = delve(self.raw,*path)
+				item_raw = delve(self.raw,*path) if path else self.raw
 				docpos[path] = item_raw.lc
 		self.annotate = dict(docpos=docpos)
 
@@ -139,17 +141,19 @@ def collect_errors(catalog,base):
 			keys_has = set(exc['data'].keys())
 			keys_need = item._columns_required
 			keys_opt = item._columns_all
-			keys_relns = joiner[item.__tablename__]
+			keys_relns = joiner.get(item.__tablename__,set())
 			keys_extra = keys_has - keys_need - keys_relns - keys_opt
 			keys_miss = keys_need - keys_has
-			if keys_miss or keys_extra:
-				errors.append(dict(
-					path=path,
-					tablename=item.__tablename__,
-					missing=keys_miss,
-					extra=keys_extra,
-					exception=exc,
-					data=exc['data'],))
+			# always report when an exception was raised during construction,
+			#   even if there are no missing or extra keys, because the error
+			#   may be a type mismatch or other construction failure
+			errors.append(dict(
+				path=path,
+				tablename=item.__tablename__,
+				missing=keys_miss,
+				extra=keys_extra,
+				exception=exc,
+				data=exc['data'],))
 	return errors
 
 def format_errors(errors):
@@ -159,7 +163,7 @@ def format_errors(errors):
 	"""
 	lines = ['validation errors in truss document:']
 	for err in errors:
-		path_str = ' > '.join(str(p) for p in err['path'])
+		path_str = ' > '.join(str(p) for p in err['path']) or 'root'
 		lines.append(f'  !{err["tablename"]} (path: {path_str}):')
 		if err['missing']:
 			lines.append(
@@ -167,4 +171,7 @@ def format_errors(errors):
 		if err['extra']:
 			lines.append(
 				f'    invalid keys: {", ".join(sorted(err["extra"]))}')
+		if not err['missing'] and not err['extra']:
+			lines.append(
+				f'    error: {err["exception"]["exception"]}')
 	return '\n'.join(lines)
