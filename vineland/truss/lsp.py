@@ -23,17 +23,20 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SAWarning
 from pygls.workspace import TextDocument
 from vineland.truss.truss import YAMLAlchemy
-from vineland.truss.truss import YAMLAlchemyPlaceHolder
 from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import make_truss_document
 from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
 from vineland.truss.validate import CatalogYAML
+from vineland.truss.validate import collect_errors
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
 from vineland import import_remote
 from pygls.exceptions import PyglsError, JsonRpcException
 from typing import Union
 import traceback
+
+# note this feature was written by the author, then poached by via anthropic
+#   opus 4.6 via claude code into validate.py and then slightly refined
 
 ### SETTINGS
 
@@ -665,33 +668,16 @@ class PullDiagnosticServer(LanguageServer):
 		# build an index or special catalog of the document
 		catalog_y = CatalogYAML(raw=data_raw,alt=data,doc=document)
 
-		# collect a list of path, item, exception
-		errs = []
-
-		# alternative method for finding exceptions before using the database.
-		#   note that this strategy allows us to validate the schema for each
-		#   object, otherwise, adding to the database will fail, of course, but
-		#   it does not provide useful feedback
-		for path,item in catalog_y.nodes.items():
-			exc = getattr(item,'_exception_report',None)
-			if exc:
-				errs.append((path,item,exc))
-
 		# STEP 1: check the schema by checking for missing or extra keys
-		for path,item,exc in errs:
-			keys_has = set(exc['data'].keys())
-			# deprecated: keys_need = set(item.to_dict().keys())
-			keys_need = item._columns_required
-			keys_opt = item._columns_all
-			keys_relns = self.state.joiner[item.__tablename__]
-			keys_extra = keys_has - keys_need - keys_relns - keys_opt
-			keys_miss = keys_need - keys_has
+		#   uses the shared validation logic from validate.py
+		errs = collect_errors(catalog_y,self.state.base)
+		for err in errs:
+			path = err['path']
+			keys_miss = err['missing']
+			keys_extra = err['extra']
 			logger.info(dict(
-				keys_need=keys_need,
-				keys_extra=keys_extra,
-				keys_relns=keys_relns,
-				keys_miss=keys_miss,))
-
+				keys_miss=keys_miss,
+				keys_extra=keys_extra,))
 			if keys_miss:
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
@@ -711,6 +697,20 @@ class PullDiagnosticServer(LanguageServer):
 				diagnostics.append(
 					types.Diagnostic(
 						message=f'invalid key: {key}',
+						severity=types.DiagnosticSeverity.Error,
+						range=types.Range(
+							start=types.Position(
+								line=ii,
+								character=jj),
+							end=types.Position(
+								line=kk,
+								character=ll))))
+			# report construction errors that are not key-level issues
+			if not keys_miss and not keys_extra:
+				ii,jj,kk,ll = catalog_y.get_item_pos(path)
+				diagnostics.append(
+					types.Diagnostic(
+						message=str(err['exception']['exception']),
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
