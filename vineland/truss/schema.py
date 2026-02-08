@@ -43,9 +43,9 @@ from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import validates
-from ruamel.yaml import YAML
 
 from vineland import datastore
+from vineland.truss.truss import get_yaml
 
 from vineland.truss.truss import truss_base
 from vineland.truss.validate import (
@@ -720,7 +720,6 @@ class _TrussBaseMeta(type):
 					return model.from_yaml(constructor, node)
 				raise RuntimeError(
 					f"{_name} has no finalized model")
-			from vineland.truss.truss import get_yaml
 			get_yaml().Constructor.add_constructor(
 				tag, _placeholder_constructor)
 
@@ -762,7 +761,7 @@ def truss_load(filename,base,use_lock=False):
 	there are missing or invalid keys.
 	"""
 	opener = datastore if use_lock else open
-	yaml = YAML()
+	yaml = get_yaml()
 	yaml_validator = make_yaml_validator(base)
 	with opener(filename) as fp:
 		text = fp.read()

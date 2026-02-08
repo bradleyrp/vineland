@@ -30,6 +30,7 @@ from vineland.truss.validate import CatalogYAML
 from vineland.truss.validate import collect_errors
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
+from vineland.truss.validate import make_yaml_validator
 from vineland import import_remote
 from pygls.exceptions import PyglsError, JsonRpcException
 from typing import Union
@@ -145,19 +146,6 @@ def lsp_test(*,target_ask=None,target_fn=None,debug_mode=False):
 
 ### UTILITIES
 
-def parse_yaml_tree_doc(*,data,cat_raw):
-	"""
-	Collect all YAMLAlchemy objects from a document object.
-	"""
-	paths = list(set([i for i,j in cat_raw]))
-	tree = {}
-	for path in paths:
-		logger.info(f'delve: path: {path}')
-		this = delve(data,*path)
-		if isinstance(this,YAMLAlchemy):
-			tree[path] = this
-	return tree
-
 def try_add(session, obj):
 	"""
 	Atomic database add and flush. Works with `bulk_insert_isolated`.
@@ -223,35 +211,6 @@ class LSPState:
 		# on subsequent, ensuing iterations, we clear the database
 		self.ensuing = False
 
-	def get_yaml(self):
-		"""
-		Prepare YAML instances.
-		"""
-		# create the base yaml instance
-		yaml = YAML(typ='rt')
-		# create an instance that uses explicit NULL for templating new blank
-		#   table objects as YAML
-		yaml_template = YAML(typ='rt')
-		# create a yaml instance that pops all tags for use as a validator
-		# note that we prune this after collecting tables, see `get_tables`
-		yaml_validator = YAML(typ='rt')
-		# duplicate constructors. note that this should be eventually possible
-		#   with ruamel.yaml, see ticket:
-		#     https://sourceforge.net/p/ruamel-yaml/tickets/341/
-		yaml_validator.representer.yaml_representers = copy.deepcopy(
-			yaml.representer.yaml_representers)
-		yaml_validator.constructor.yaml_constructors = copy.deepcopy(
-			yaml.constructor.yaml_constructors)
-		yaml_template.representer.yaml_representers = copy.deepcopy(
-			yaml.representer.yaml_representers)
-		yaml_template.constructor.yaml_constructors = copy.deepcopy(
-			yaml.constructor.yaml_constructors)
-		# give the template a different NULL representer
-		use_yaml_null_explicit(yaml_template)
-		self.yaml = yaml
-		self.yaml_validator = yaml_validator
-		self.yaml_template = yaml_template
-
 	def get_truss(self,target):
 		"""
 		Attach the truss objects to YAML.
@@ -268,7 +227,9 @@ class LSPState:
 			return
 		make_truss_document(self.base)
 		# after we get truss objects we build YAML instances
-		self.get_yaml()
+		from vineland.truss.truss import get_yaml
+		self.yaml = get_yaml()
+		self.yaml_validator = make_yaml_validator(self.base)
 
 	def get_tables(self):
 		"""
@@ -296,31 +257,6 @@ class LSPState:
 			string_stream.close()
 			self.index[key]['template'] = text_out
 
-		# prune tables from the validator
-		for table_name in self.index:
-			cls = self.index[table_name]['cls']
-			self.yaml_validator.representer.yaml_representers.pop(cls)
-			self.yaml_validator.constructor.yaml_constructors.pop(
-				f'!{cls.__tablename__}')
-
-		# deprecated method for understanding the relationships
-		#   self.joiner = {}
-		#   for table_name in self.index:
-		#   	cls = self.index[table_name]['cls']
-		#   	columns = []
-		#   	for column_name in cls.__annotations__:
-		#   		# the following criterion is marking everything
-		#   		#   getattr(cls,column_name).property._is_relationship
-		#   		fk = getattr(getattr(cls,column_name),'foreign_keys',None)
-		#   		if fk:
-		#   			columns.append(column_name)
-		#   	if columns:
-		#   		self.joiner[table_name] = columns
-
-		self.joiner = {}
-		for tablename in self.index:
-			mapper = inspect(self.index[tablename]['cls'])
-			self.joiner[tablename] = set(mapper.relationships.keys())
 
 	def get_engine(self):
 		# dev: set a file which can be useful for dumping the data during
@@ -483,85 +419,6 @@ def make_server(target,**kwargs):
 		types.CompletionOptions(trigger_characters=['!',':']),)(
 			completions_bare)
 
-### FUNCTIONS
-
-def make_yaml_map_flat(*,data,raw):
-	"""
-	Parse the YAML in order to map validation messages onto it
-	Note that this function was designed for a YAML document composed of a
-	single list of YAML objects. It will be superceded by an alternative in
-	which we use a YAMLAlchemy object as a mapping to serve as the parent
-	document, which will thereby all you to use arbitrary YAML objects and
-	validate them with LSP.
-	"""
-	bounds = make_yaml_map_flat_bounds(data=data,raw=raw)
-	# infer the buffer space before each entry, since this likely holds the tag
-	n_lines = max([i for j in [
-		[v['s'],v['e']] for v in bounds.values()] for i in j])
-	# annotate the lines by the index number for the record using a very simple
-	#   ad hoc method in which we walk backwards through the text
-	annotate = [-1 for i in range(n_lines+1)]
-	for key,val in bounds.items():
-		for ii in range(val['s'],val['e']+1):
-			annotate[ii] = key
-	for key in sorted(bounds.keys(),reverse=True):
-		idx = annotate.index(key) - 1
-		while idx >= 0:
-			annotate[idx] = key
-			idx -= 1
-			if annotate[idx] != -1:
-				break
-	# in this method we find the positions of the keys using row.lc.data and
-	#   then also save markers
-	# build a forward mapping from line, column onto the raw text coordinates
-	lines = raw.splitlines()
-	linelen = [len(i)+1 for i in lines]
-	linelen_c = np.concatenate([[0],np.cumsum(linelen)])
-	def coords2to1(ll,c):
-		return linelen_c[ll]+c
-	markers = []
-	for row in data:
-		markers.append((row.lc.line,row.lc.col))
-	# add a final marker and account for the trailing newline
-	markers.append((len(linelen),len(lines[-1])+(1 if raw[-1] == '\n' else 0)))
-	# example method for getting the 1-D coordinates in the text for a marker
-	#   m1,m2 = markers[4],markers[5]
-	#   pos = raw[coords2to1(*m1):coords2to1(*m2)]
-	linemap = []
-	for rnum,row in enumerate(data):
-		for key in row:
-			linemap.append((rnum,key,row.lc.data[key]))
-	return dict(
-		linemap=linemap,
-		markers=markers,
-		annotate=annotate,
-		coords2to1=coords2to1)
-
-def make_yaml_map_flat_bounds(*,data,raw):
-	# unpack lines and columns
-	bounds = {}
-	for ii,row in enumerate(data):
-		bounds[ii] = {'l':[],'c':[]}
-		if isinstance(row,str):
-			logger.warning(f'row is: {row}, {type(row)}')
-			logger.warning(data)
-			logger.warning(raw)
-		# note that this is the site of an "Error in server" message from pygls
-		#   whenever the document is not structured properly, but this error
-		#   does not propagate
-		# note that the type error was hard to trace, and inspired our
-		#   overloaded function, report_server_error below, which writes the
-		#   whole traceback into the LSP debug log console
-		row_lc_vals = \
-			row.lc.data.values()  # pyright: ignore[reportAttributeAccessIssue]
-		for val in row_lc_vals:
-			l1,c1,l2,c2 = val
-			bounds[ii]['l'].extend([l1,l2])
-	for key in bounds:
-		ll,c = [bounds[key][i] for i in 'lc']
-		bounds[key] = {'s':min(ll),'e':max(ll),}
-	return bounds
-
 ### LSP PULL SERVER
 
 class PullDiagnosticServer(LanguageServer):
@@ -659,11 +516,11 @@ class PullDiagnosticServer(LanguageServer):
 
 		logger.debug('starting yaml_validator load')
 		with Session(self.state.engine,expire_on_commit=True) as session:
-			logger.critical(document.source)
+			logger.debug(document.source)
 			data = self.state.yaml.load(
 				document.source)
-			logger.critical(data)
-			logger.critical('DUNZO')
+			logger.debug(data)
+			logger.debug('done loading YAML')
 
 		# build an index or special catalog of the document
 		catalog_y = CatalogYAML(raw=data_raw,alt=data,doc=document)
@@ -826,8 +683,6 @@ def completions_bare(params: types.CompletionParams):
 		#   a "c" symbol to distinguish it
 		# apparently using an identical label as the LSP-yaml autocomplete will
 		#   override the identity autocomplete and allow us to use the template
-
-		logger.critical(f'HIIIIIIIII triggered: {state.index}')
 
 		return [types.CompletionItem(
 			label=f'!{key}',

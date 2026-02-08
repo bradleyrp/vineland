@@ -13,6 +13,7 @@ and by truss_load for developer-friendly error messages.
 #   them for other uses, namely reporting validation errorts to YAML files
 
 import copy
+import logging
 from collections.abc import Sequence
 from ruamel.yaml import YAML
 from sqlalchemy import inspect
@@ -20,22 +21,41 @@ from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import YAMLAlchemyPlaceHolder
 from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
 
-def make_yaml_validator(base):
+logger = logging.getLogger(__name__)
+
+def make_yaml_validator(base,refresh=False):
 	"""
 	Build a YAML instance that strips truss tags, producing plain dicts and
 	lists instead of typed objects. This replicates the validator YAML used
 	by the LSP. The base argument is the truss DeclarativeBase.
+
+	The result is cached on the base object. Use refresh=True to rebuild the
+	cache after new table classes or custom tags have been registered.
 	"""
+	cached = getattr(base,'_yaml_validator',None)
+	if cached is not None and not refresh:
+		return cached
 	yaml_validator = YAML(typ='rt')
 	# deep copy so that popping constructors does not affect other instances
 	yaml_validator.constructor.yaml_constructors = copy.deepcopy(
 		yaml_validator.constructor.yaml_constructors)
 	yaml_validator.representer.yaml_representers = copy.deepcopy(
 		yaml_validator.representer.yaml_representers)
-	for tablename,cls in base.get_tables(include_document=True).items():
+	tables = base.get_tables(include_document=True)
+	for tablename,cls in tables.items():
 		yaml_validator.representer.yaml_representers.pop(cls,None)
-		yaml_validator.constructor.yaml_constructors.pop(
-			f'!{cls.__tablename__}',None)
+		tag = f'!{cls.__tablename__}'
+		removed = yaml_validator.constructor.yaml_constructors.pop(tag,None)
+		if removed is None and cached is not None:
+			logger.warning(
+				f'tag {tag} was not found in the yaml constructors when '
+				f'refreshing the validator cache, which may indicate that '
+				f'the constructor registry has changed since the cache was '
+				f'first built')
+	# store the table names that were stripped so we can detect staleness
+	yaml_validator._stripped_tags = set(
+		f'!{cls.__tablename__}' for cls in tables.values())
+	base._yaml_validator = yaml_validator
 	return yaml_validator
 
 class CatalogYAML:

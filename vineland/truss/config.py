@@ -47,9 +47,6 @@ class TrussStore(Base):
 	name: Annotated[str, Unique]
 	path: Annotated[str, Unique]
 
-# finalize eagerly so yaml tags are registered before read_config runs
-Base._finalize()  # pyright: ignore[reportAttributeAccessIssue]
-
 ### UTILITY
 
 def get_default_config():

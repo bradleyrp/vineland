@@ -37,8 +37,6 @@ from vineland import classprop
 # pyright: reportAttributeAccessIssue=false
 
 # use a central YAML instance
-# DEV it would be useful to find a way to make distinct yaml instances with
-#   their own representers so that they are not mixing across distinct use-cases
 yaml = YAML()
 
 def get_yaml():
@@ -134,7 +132,7 @@ def yaml_alchemy_serializer(obj):
 	dependency but it also coexists with it, as a method for preserving the
 	column order.
 	"""
-	if TrussBase in type(obj).__mro__:
+	if TrussBaseRaw in type(obj).__mro__:
 		items = dict([(key,yaml_alchemy_serializer(getattr(obj,key)))
 			for key in obj.__table__.c.keys()])
 		for key in type(obj).__annotations__.keys():
@@ -183,7 +181,7 @@ class YAMLAlchemy:
 				#   does not enforce that all of the keys are present, and we
 				#   want to pass the exception on to lsp.py
 				missing_keys = cls._columns_required - data.keys()
-				if data.keys() < cls._columns_required:
+				if missing_keys:
 					raise Exception(f'missing keys: {missing_keys}')
 				instance = cls(**data)
 				instance._exception_report = None
@@ -221,8 +219,8 @@ class YAMLAlchemy:
 			try:
 				instance = cls(*args)
 				instance._exception_report = None
-			except:
-				print(f'error: cannot instantiate {args}')
+			except Exception:
+				logger.error(f'cannot instantiate {args}')
 				raise
 			return instance
 
@@ -274,7 +272,7 @@ class YAMLAlchemy:
 		Overload this class to use square brackets for delve in the lsp.py
 		functions that parse a hierarchical YAMLAlchemy document.
 		"""
-		return getattr(self,key,None)
+		return getattr(self,key)
 
 class YAMLAlchemyPlaceHolder(dict):
 
@@ -289,21 +287,26 @@ class YAMLAlchemyPlaceHolder(dict):
 class ExceptionMissingTag(Exception):
 	pass
 
-class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
+class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 	"""
 	Programmatically define the classes that must be inherited with the
 	DeclarativeBase to use YAMLAlchemy.
 	"""
+	# note that we renamed this from `TrussBase` after developing the much
+	#   simpler schema.TrussBase version and we retain it just for posterity for
+	#   use-cases that require model definition using the SQLAlchemy method
+	#   instead of the domain-specific language from vineland.truss.schema
+
 	# suppress type errors later
 	metadata: Any = None
 
 	# previously used the three-argument call to type to programmatically derive
 	#   a class from SerializerMixin, YAMLAlchemy, and DeclarativeBase but this
-	#   was clunky. instead, we inherit into a single class, TrussBase, to keep
+	#   was clunky. instead, we inherit into a single class, TrussBaseRaw, to keep
 	#   all of the features modular. YAMLAlchemy handles the YAML portions while
-	#   TrussBase allows us to refer to YAMLAlchemy in serialize_types to use
+	#   TrussBaseRaw allows us to refer to YAMLAlchemy in serialize_types to use
 	#   the sqlalchemy_serializer and also provides a method for tracking the
-	#   classes that inherit TrussBase via DeclarativeBase and hence allow us
+	#   classes that inherit TrussBaseRaw via DeclarativeBase and hence allow us
 	#   to provide the get_instances method
 
 	# you can override the built-in serializer and use your own. doing this is
@@ -317,7 +320,7 @@ class TrussBase(SerializerMixinSpecial, YAMLAlchemy):
 	#   via: https://stackoverflow.com/a/328882
 	# collect references to all instances. see __init_subclass__ below where
 	#   we store the references to specific tables in our database, that is, the
-	#   classes derived from DeclarativeBase via TrussBase, whereas the
+	#   classes derived from DeclarativeBase via TrussBaseRaw, whereas the
 	#   from_yaml function will track references to rows instead, organized by
 	#   table in the __refs_by_table__ attribute, when those rows pass through
 	#   from_yaml. note that using __init__ for this fails for various reasons
@@ -435,8 +438,8 @@ def truss_base(cls):
 	attrs: Dict[str,Any] = dict([(k,cls.__dict__[k])
 		for k in attrs_keys
 		if k in cls.__dict__])
-	base_out = type("TrussBase",
-		(DeclarativeBase, TrussBase,),
+	base_out = type("TrussBaseRaw",
+		(DeclarativeBase, TrussBaseRaw,),
 		attrs,)
 	return base_out
 
@@ -479,35 +482,6 @@ def alchemy_session(
 
 ### DOCUMENT
 ### automatically convert a schema into a document legible to the LSP
-
-class TrussDocument:
-	__tablename__ = "document"
-	id: Mapped[int] = mapped_column(Integer, primary_key=True)
-	serialize_rules = ('-id')
-
-	def __init_subclass__(cls: Any, fields=None):
-		"""
-		Link a SQLAlchemy Table with YAML.
-		"""
-		if fields:
-			for key,val in fields.items():
-				setattr(cls,key,val)
-		super().__init_subclass__()
-
-def table_to_model(table: Table, *,
-	base: type[DeclarativeBase]) -> type:
-	class_name = ''.join(part.capitalize() for part in table.name.split('_'))
-	attrs: typing.Dict[str, object] = {'__tablename__': table.name,}
-	for col in table.columns:
-		# Skip columns that are already part of a primary key and will be
-		# handled by the mapper automatically – but we still expose them.
-		attrs[col.name] = mapped_column(col.type, primary_key=col.primary_key,
-			nullable=col.nullable,
-			default=col.default)
-		# the table is already in the metadata so we extend
-		attrs['extend_existing'] = True
-	model_cls = type(class_name, (base,), attrs)
-	return model_cls
 
 def make_truss_document(Base):
 	"""
