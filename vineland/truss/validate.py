@@ -12,11 +12,31 @@ and by truss_load for developer-friendly error messages.
 #   it moved this feature from the author contributions in lsp.py to leverage
 #   them for other uses, namely reporting validation errorts to YAML files
 
+import copy
 from collections.abc import Sequence
+from ruamel.yaml import YAML
 from sqlalchemy import inspect
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import YAMLAlchemyPlaceHolder
 from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
+
+def make_yaml_validator(base):
+	"""
+	Build a YAML instance that strips truss tags, producing plain dicts and
+	lists instead of typed objects. This replicates the validator YAML used
+	by the LSP. The base argument is the truss DeclarativeBase.
+	"""
+	yaml_validator = YAML(typ='rt')
+	# deep copy so that popping constructors does not affect other instances
+	yaml_validator.constructor.yaml_constructors = copy.deepcopy(
+		yaml_validator.constructor.yaml_constructors)
+	yaml_validator.representer.yaml_representers = copy.deepcopy(
+		yaml_validator.representer.yaml_representers)
+	for tablename,cls in base.get_tables(include_document=True).items():
+		yaml_validator.representer.yaml_representers.pop(cls,None)
+		yaml_validator.constructor.yaml_constructors.pop(
+			f'!{cls.__tablename__}',None)
+	return yaml_validator
 
 class CatalogYAML:
 

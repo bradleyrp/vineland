@@ -48,6 +48,8 @@ from ruamel.yaml import YAML
 from vineland import datastore
 
 from vineland.truss.truss import truss_base
+from vineland.truss.validate import (
+	CatalogYAML, make_yaml_validator, collect_errors, format_errors)
 
 # -- marker types for column constraints --
 
@@ -753,14 +755,21 @@ class TrussBase(metaclass=_TrussBaseMeta):
 	"""
 	pass
 
-def truss_load(filename,use_lock=False):
+def truss_load(filename,base,use_lock=False):
 	"""
-	Supervised loading of truss objects:
+	Supervised loading of truss objects. Validates the loaded document
+	against the schema and raises with a formatted error message when
+	there are missing or invalid keys.
 	"""
 	opener = datastore if use_lock else open
 	yaml = YAML()
+	yaml_validator = make_yaml_validator(base)
 	with opener(filename) as fp:
-		data = yaml.load(fp.read())
-	if data._exception_report:
-		raise error
+		text = fp.read()
+	data = yaml.load(text)
+	data_raw = yaml_validator.load(text)
+	catalog = CatalogYAML(raw=data_raw,alt=data)
+	errors = collect_errors(catalog,base)
+	if errors:
+		raise ValueError(format_errors(errors))
 	return data
