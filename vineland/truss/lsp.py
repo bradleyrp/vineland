@@ -3,6 +3,7 @@
 
 import io
 import os
+import re
 import sys
 import json
 import copy
@@ -10,7 +11,6 @@ import shutil
 import logging
 import warnings
 import importlib
-import numpy as np
 import importlib.util
 from typing import Any
 from ruamel.yaml import YAML
@@ -49,11 +49,6 @@ dev_row_completions = False
 
 logger = logging.getLogger(__name__)
 
-# we retain these for the completions_bare function
-global state
-state = None
-global data_raw
-data_raw = None
 
 ### CLI
 
@@ -96,13 +91,54 @@ def get_truss_target(target):
 		raise AssertionError(f'cannot understand target type: {target}')
 
 def lsp_start(*,target_ask,filename=None,debug_mode=False):
-	global state
-	global target
 	make_server(debug_mode=debug_mode,target=target_ask)
 	if filename is None:
 		server.start_io()
 	else:
 		server.parse(TextDocument(uri=filename))
+
+def lsp_validate(*,target,filename,debug_mode=False):
+	"""
+	Validate a YAML file against a truss schema from the command line.
+	Runs the same validation pipeline as the LSP server and prints
+	diagnostics to the terminal.
+	"""
+	from vineland.truss.validate import CatalogYAML
+	from vineland.truss.validate import collect_errors
+	from vineland.truss.validate import format_errors
+	state = LSPState(target=target,debug_mode=debug_mode)
+	if state.base is None:
+		print(f'failed to load schema from {target}')
+		return
+	filename = Path(filename).expanduser().resolve()
+	with open(filename) as fp:
+		text = fp.read()
+	# step 1: parse the raw YAML
+	try:
+		data_raw = state.yaml_validator.load(text)
+	except Exception as e:
+		print(f'failed to parse YAML: {e}')
+		return
+	data = state.yaml.load(text)
+	doc = MockLSPServerDocument(filename)
+	catalog = CatalogYAML(raw=data_raw,alt=data,doc=doc)
+	# step 2: schema validation (missing and extra keys)
+	errors = collect_errors(catalog,state.base)
+	if errors:
+		print(format_errors(errors))
+	# step 3: database validation (unique constraints, foreign keys)
+	validate_err = []
+	if not errors:
+		validate_err = state.update_database(catalog_y=catalog)
+		if validate_err:
+			print('database validation errors:')
+			for item in validate_err:
+				refined_path,key = refine_db_error(item,catalog)
+				path_str = ' > '.join(str(p) for p in refined_path) or 'root'
+				key_str = f'.{key}' if key else ''
+				print(f'  (path: {path_str}{key_str}):\n    {item["detail"]}')
+	if not errors and not validate_err:
+		print('no errors')
 
 def lsp_test(*,target_ask=None,target_fn=None,debug_mode=False):
 	"""
@@ -185,6 +221,49 @@ def bulk_insert_isolated(session, objs):
 				failed.append((obj,exc))
 	return added, failed
 
+def refine_db_error(err,catalog_y):
+	"""
+	Try to narrow a database error to the specific nested object and key
+	that caused it, rather than reporting on the top-level parent. Parses
+	constraint error messages of the form "table.column" and searches the
+	catalog subtree for the offending object.
+
+	Returns (path, key) where path is the refined catalog path and key is
+	the column name (or None if we cannot refine).
+	"""
+	parent_path = err['path']
+	detail = str(getattr(err['error'],'orig',err['error']))
+	match = re.match(
+		r'(?:NOT NULL|UNIQUE) constraint failed: (\w+)\.(\w+)',detail)
+	if not match:
+		return parent_path, None
+	table_name,column_name = match.groups()
+	# if the error is on the same table as the parent, refine to the key
+	if err['item'].__tablename__ == table_name:
+		return parent_path, column_name
+	# search the catalog for nested objects of this table type under the
+	#   parent path. for NOT NULL errors, check which object actually has
+	#   the null value, since there may be multiple objects of the same type
+	candidates = []
+	for node_path,node in catalog_y.nodes.items():
+		if (isinstance(node,YAMLAlchemy)
+			and node.__tablename__ == table_name
+			and len(node_path) > len(parent_path)
+			and node_path[:len(parent_path)] == parent_path):
+			candidates.append((node_path,node))
+	if len(candidates) == 1:
+		return candidates[0][0], column_name
+	# when there are multiple candidates, find the one with a null value
+	#   for the offending column
+	for node_path,node in candidates:
+		val = getattr(node,column_name,None)
+		if val is None:
+			return node_path, column_name
+	# fall back to the first candidate if we cannot determine the culprit
+	if candidates:
+		return candidates[0][0], column_name
+	return parent_path, None
+
 ### CLASSES
 
 class LSPState:
@@ -257,7 +336,6 @@ class LSPState:
 			string_stream.close()
 			self.index[key]['template'] = text_out
 
-
 	def get_engine(self):
 		# dev: set a file which can be useful for dumping the data during
 		#   development or debugging, to inspect the database
@@ -309,31 +387,19 @@ class LSPState:
 
 		validate_err = []
 		logger.info('starting database update')
-		# create a single document necessary to host all of the objects that
-		#   refer to it as their host in order to have a hierarchical
-		#   structure inside the YAML document
+		# collect all YAMLAlchemy nodes from the catalog and build a reverse
+		#   map from object to path for error reporting
 		heap_items = [(path,item) for path,item in catalog_y.nodes.items()
 			if isinstance(item,YAMLAlchemy)]
 		heap_items_r = dict([(j,i) for i,j in heap_items])
-		heap_alt = []
-		items = [i for j in self.base.__rows__.values() for i in j]
-		logger.info(f'number of rows: {len(items)}')
-		for i in items:
-			this = i()
-			if this is None:
-				logger.error(f'instantiating returned None for: {this}')
-				continue
-			if this.__tablename__ != 'document':
-				heap_alt.append(this)
-		# stripping all relationships. see truss.py for a more durable
-		#   solution in which we simply prefent cascading backreferences.
-		#   note, however, that this strategy ensures that only the latest
-		#   row that creates e.g. a unique error will be displayed in the
-		#   LSP output
-		#       for obj in heap_alt:
-		#       	cls = obj.__class__
-		#       	for rel in inspect(cls).relationships:
-		#       		obj.__dict__.pop(rel.key,None)
+		# only insert top-level objects (direct children of the document
+		#   keys, at path depth 2 e.g. ('author', 0)) and let SQLAlchemy
+		#   cascade handle nested objects. inserting all rows from __rows__
+		#   causes duplicate insertions because cascade already processes
+		#   children when a parent is added to the session
+		heap_alt = [item for path,item in heap_items
+			if len(path) == 2 and item.__tablename__ != 'document']
+		logger.info(f'number of top-level rows: {len(heap_alt)}')
 		with Session(self.engine,
 			expire_on_commit=False).no_autoflush as session:
 			added,failed = bulk_insert_isolated(session=session,objs=heap_alt)
@@ -416,7 +482,7 @@ def make_server(target,**kwargs):
 			workspace_diagnostic_bare)
 	completions = server.feature(
 		types.TEXT_DOCUMENT_COMPLETION,
-		types.CompletionOptions(trigger_characters=['!',':']),)(
+		types.CompletionOptions(trigger_characters=['!']),)(
 			completions_bare)
 
 ### LSP PULL SERVER
@@ -583,12 +649,18 @@ class PullDiagnosticServer(LanguageServer):
 
 			validate_err = self.state.update_database(catalog_y=catalog_y)
 			for item in validate_err:
-				path = item['path']
-				ii,jj,kk,ll = catalog_y.get_item_pos(path)
-				err = item['detail']
+				refined_path,key = refine_db_error(item,catalog_y)
+				if key and refined_path in catalog_y.annotate['docpos']:
+					try:
+						ii,jj,kk,ll = catalog_y.get_item_key_pos(
+							refined_path,key)
+					except KeyError:
+						ii,jj,kk,ll = catalog_y.get_item_pos(refined_path)
+				else:
+					ii,jj,kk,ll = catalog_y.get_item_pos(item['path'])
 				diagnostics.append(
 					types.Diagnostic(
-						message=str(err),
+						message=str(item['detail']),
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
@@ -666,73 +738,63 @@ def workspace_diagnostic_bare(
 					items=diagnostics,),)
 	return types.WorkspaceDiagnosticReport(items=items)
 
-def completions_bare(params: types.CompletionParams):
+def completions_bare(
+	ls: PullDiagnosticServer,
+	params: types.CompletionParams):
 	"""
-	Lookup database rows to help with completions.
+	Offer completions for YAML tags and row lookups.
 	"""
-	document = server.workspace.get_text_document(params.text_document.uri)
+	document = ls.workspace.get_text_document(params.text_document.uri)
 	current_line = document.lines[params.position.line].rstrip('\n')
+	logger.critical(f'completions: current_line={repr(current_line)}')
 	# FEATURE: autocomplete a yaml tag with a template
+	# note that LSP-yaml will provide autocomplete options for these tags
+	#   since they appear in yaml.customTags however those will not write
+	#   the template into the file. the constructor type marks these with
+	#   a "c" symbol to distinguish it
+	# apparently using an identical label as the LSP-yaml autocomplete will
+	#   override the identical autocomplete and allow us to use the template
 	trigger_text = '- !'
 	if current_line.endswith(trigger_text):
-		global state
-		# return all possible table names
-		# note that LSP-yaml will provide autocomplete options for these tags
-		#   since they appear in yaml.customTags however these will not write
-		#   the template into the file. the constructor type marks these with
-		#   a "c" symbol to distinguish it
-		# apparently using an identical label as the LSP-yaml autocomplete will
-		#   override the identity autocomplete and allow us to use the template
-
-		return [types.CompletionItem(
-			label=f'!{key}',
-			# create a blank object for each type
-			insert_text=f'!{state.index[key]['template'].lstrip(trigger_text)}',
-			kind=types.CompletionItemKind.Constructor,
-			insert_text_format=types.InsertTextFormat.Snippet,
-			insert_text_mode=types.InsertTextMode.AsIs)
-			for key in list(state.tables.keys())]
-	# FEATURE: lookup rows
-	# note that we previously tried to look this up with a regex but this was
-	#   extremely clunky, and the data are available in the data_raw parsing of
-	#   our yaml document
-	trigger_text = ': '
-	if dev_row_completions and current_line.endswith(trigger_text):
-		raw = document.source
-		# this cursor position is 0-indexed
-		pos = params.position.line, params.position.character
-		# build a forward mapping from line, column onto the raw text
-		#   coordinates, in-place in this function
-		lines = document.source.rstrip('\n+').splitlines()
-		linelen = [len(i)+1 for i in lines]
-		linelen_c = np.concatenate([[0],np.cumsum(linelen)])
-		def coords2to1(ll,c):
-			return linelen_c[ll]+c
-		keymap = np.concatenate([
-			np.array([[ii] + i
-			for i in list(row.lc.data.values())])
-			for ii,row in enumerate(data_raw)])
-		# get the index for this key. note that these should be unique
-		try:
-			idx, = np.where(np.all(keymap[:,3:5] == pos,axis=1))[0]
-		except Exception as e:
-			logger.info(pos)
-			logger.info(keymap)
-			logger.info(
-				f'this trigger was not the tail of an existing key {e}')
-			return []
-		itemno,l0,c0,l1,c1 = keymap[idx]
-		if l0 != l1:
-			raise AssertionError
-		key_tail = raw[coords2to1(l0,c0):coords2to1(l1,c1)]
-		if not key_tail.endswith(trigger_text):
-			raise AssertionError(
-				f'this key does not end with the trigger: {key_tail}')
-		key = raw[coords2to1(l0,c0):coords2to1(l1,c1)].rstrip(trigger_text)
-		logger.info(f'found completion key: {key}')
-		# now we need the overall index of the row items in the yaml document
-		#   so we can find out the type
-		# dev: pausing here due to unrelated YAML parsing problems
+		logger.critical(f'completions: triggered on {repr(trigger_text)}')
+		logger.critical(f'completions: index keys={list(ls.state.index.keys())}')
+		# the edit range starts at the "!" the user just typed and extends to
+		#   the current cursor position. as the user continues typing, the
+		#   client stretches the end of this range to cover the additional text
+		edit_start = types.Position(
+			line=params.position.line,
+			character=params.position.character - 1)
+		items = []
+		for key,entry in ls.state.index.items():
+			if key == 'document':
+				logger.critical(f'completions: skipping document table')
+				continue
+			template = entry.get('template')
+			if template is None:
+				logger.critical(f'completions: {key} has no template, skipping')
+				continue
+			# the template is a yaml dump of [obj] so it starts with "- !tag"
+			#   and we strip the leading "- !" since the user has already typed
+			#   it, then strip the trailing newline from the dump
+			body = template.removeprefix(trigger_text).rstrip('\n')
+			new_text = f'!{body}'
+			logger.critical(
+				f'completions: {key} template={repr(template)} '
+				f'new_text={repr(new_text)}')
+			items.append(types.CompletionItem(
+				label=f'!{key}',
+				text_edit=types.TextEdit(
+					range=types.Range(
+						start=edit_start,
+						end=params.position),
+					new_text=new_text),
+				kind=types.CompletionItemKind.Constructor,
+				insert_text_format=types.InsertTextFormat.Snippet))
+		logger.critical(f'completions: returning {len(items)} items')
+		return items
+	else:
+		logger.critical(
+			f'completions: line does not end with {repr(trigger_text)}')
 	return []
 
 ### SANDBOX

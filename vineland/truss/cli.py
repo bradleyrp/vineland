@@ -13,6 +13,7 @@ from vineland.interact import debugger_click
 from vineland.cli import cli_parent
 from vineland.truss.lsp import lsp_start
 from vineland.truss.lsp import lsp_test
+from vineland.truss.lsp import lsp_validate
 from vineland.truss.lsp import make_sandbox
 from vineland.truss.config import truss_finder
 from vineland.truss.config import truss_store_init
@@ -67,6 +68,21 @@ def test_cli(*,target_ask,target_fn,debug_mode):
 	return lsp_test(
 		target_ask=target_ask,
 		target_fn=target_fn,
+		debug_mode=debug_mode)
+
+@cli.command('validate')
+@click.option('--target','-t','target',type=str,required=True,
+	help='Path to schema.py or import string for the Base class.')
+@click.option('--file','-f','filename',type=str,required=True,
+	help='Path to the YAML file to validate.')
+@click.option('--debug','-D','debug_mode',is_flag=True,default=False)
+def validate_cli(*,target,filename,debug_mode):
+	"""
+	Validate a YAML file against a truss schema from the command line.
+	"""
+	return lsp_validate(
+		target=target,
+		filename=filename,
 		debug_mode=debug_mode)
 
 @cli.command('monitor')
