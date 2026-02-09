@@ -11,36 +11,13 @@ from sqlalchemy.orm import Session
 
 from vineland import yaml_str
 from vineland.truss.truss import make_truss_document
+from .settings import yaml_document_example
 
 from vineland.truss.test.schema import (
 	Base, Author, Article, Tag, MediaFile, Comment,)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
-
-yaml_string = \
-"""
---- !document
-author:
-- !author
-  name: Alice
-  article:
-  - !article
-    title: SQLAlchemy 2.0
-    body: An introduction to SQLAlchemy 2.0.
-    created_at: '2025-10-30 10:48:56'
-    media_file:
-    - !media_file
-      filename: sqlalchemy.png
-      mime_type: image/png
-      uploaded_at: '2025-10-30 10:48:56'
-    comment:
-    - !comment
-      created_at: '2025-10-30 10:48:56'
-      content: Great article!
-- !author
-  name: Alice
-"""
 
 def try_add(session, obj):
 	try:
@@ -116,7 +93,7 @@ if __name__ == '__main__' and 1:
 		os.system(f'sqlite3 {fn} .dump')
 
 	# TEST reading and dumping data
-	data = yaml.load(StringIO(yaml_string).read())
+	data = yaml.load(StringIO(yaml_document_example).read())
 	text = yaml_str(obj=data,yaml=yaml).strip('\n')
 
 if __name__ == '__main__' and 1:
@@ -137,7 +114,7 @@ if __name__ == '__main__' and 1:
 	Base.metadata.create_all(engine)
 	yaml = YAML(typ='rt')
 	with Session(engine) as session:
-		data = yaml.load(StringIO(yaml_string).read())
+		data = yaml.load(StringIO(yaml_document_example).read())
 		#! # ...!!! hypothesis is the document connects everything
 		#! while data.author:
 		#! 	author = data.author.pop()

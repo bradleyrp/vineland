@@ -17,6 +17,55 @@ from collections import defaultdict
 from vineland.truss.truss import get_yaml
 
 
+def resolve_join_refs(session, Base):
+	"""resolve string references in join table entries to FK integer IDs.
+	  must be called after parent objects are inserted into the session."""
+	from vineland.truss.truss import get_natural_key
+	errors = []
+	for table_name, cls in Base.__tables__.items():
+		if not getattr(cls, '_is_join_table', False):
+			continue
+		for ref in cls.__rows__.get(cls, []):
+			instance = ref()
+			if instance is None:
+				continue
+			pending = getattr(instance, '_pending_refs', {})
+			if not pending:
+				continue
+			for base_name, ref_value in pending.items():
+				fk_col, target_table = cls._fk_targets[base_name]
+				target_cls = Base.__tables__.get(target_table)
+				if target_cls is None:
+					errors.append(dict(
+						message=f'cannot find target table {target_table} '
+							f'for join reference {base_name}={ref_value}',
+						instance=instance,
+						base_name=base_name,
+						ref_value=ref_value))
+					continue
+				natural_key = get_natural_key(target_cls)
+				if natural_key is None:
+					errors.append(dict(
+						message=f'no natural key on table {target_table} '
+							f'for resolving {base_name}={ref_value}',
+						instance=instance,
+						base_name=base_name,
+						ref_value=ref_value))
+					continue
+				match = session.query(target_cls).filter_by(
+					**{natural_key: ref_value}).first()
+				if match is None:
+					errors.append(dict(
+						message=f'cannot find {target_table} where '
+							f'{natural_key}={ref_value!r}',
+						instance=instance,
+						base_name=base_name,
+						ref_value=ref_value))
+					continue
+				setattr(instance, fk_col, match.id)
+			instance._pending_refs = {}
+	return errors
+
 def resolve_refs(raw_docs, Base, *, ref_key='t'):
 	"""
 	Convert raw YAML documents to mature truss-compatible objects.

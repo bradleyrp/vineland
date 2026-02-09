@@ -19,6 +19,7 @@ from ruamel.yaml import YAML
 
 from vineland.truss.schema import TrussBase, Unique, MaxLen
 from vineland.truss.truss import make_truss_document, get_yaml
+from vineland.truss.tests.settings import yaml_document_example as example_data
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -33,6 +34,7 @@ class Author(Base):
 	article: list["Article"]
 
 class Article(Base):
+	_natural_key = 'title'
 	title: Annotated[str, MaxLen(200)]
 	body: str
 	created_at: dt.datetime = None
@@ -65,31 +67,6 @@ class Comment(Base):
 
 # -- example data for YAML round-trip --
 
-example_data = """\
-!document
-author:
-- !author
-  name: Alice
-  article:
-  - !article
-    title: SQLAlchemy 2.0
-    body: An introduction to SQLAlchemy 2.0.
-    created_at: '2025-10-30 10:48:56'
-    media_file:
-    - !media_file
-      filename: sqlalchemy.png
-      mime_type: image/png
-      uploaded_at: '2025-10-30 10:48:56'
-    comment:
-    - !comment
-      content: Great article!
-      created_at: '2025-10-30 10:48:56'
-- !author
-  name: Bob
-tag: []
-article_tag: []
-"""
-
 if __name__ == '__main__':
 
 	logger.info("=== Schema DSL Test (TrussBase format) ===")
@@ -101,6 +78,12 @@ if __name__ == '__main__':
 	assert expected_tables <= set(tables.keys()), \
 		f"Missing tables: {expected_tables - set(tables.keys())}"
 	logger.info("  PASS: all expected tables registered")
+
+	# -- verify join table created from M2M relationship --
+	metadata_tables = set(Base.metadata.tables.keys())
+	assert 'article_tag' in metadata_tables, \
+		f"article_tag not in metadata tables: {metadata_tables}"
+	logger.info("  PASS: article_tag join table created")
 
 	# -- verify columns_required and columns_all --
 	expected_required = {
@@ -150,17 +133,17 @@ if __name__ == '__main__':
 			f"  FAIL: {table_name} rels={actual}, expected superset of {expected}"
 	logger.info("  PASS: all relationships present")
 
-	# -- verify YAML round-trip --
-	logger.info("Testing YAML round-trip...")
-	yaml = YAML(typ='rt')
-	data = yaml.load(StringIO(example_data).read())
-	stream = StringIO()
-	yaml.dump(data, stream)
-	text = stream.getvalue().strip('')
-	logger.info(f"  Loaded YAML document, dumped {len(text)} chars")
+	# -- verify YAML load --
+	logger.info("Testing YAML load...")
+	# use the truss yaml instance which has constructors registered
+	#   for all table classes including join tables
+	yaml_rt = get_yaml()
+	data = yaml_rt.load(StringIO(example_data).read())
 	assert hasattr(data, 'author'), "document missing 'author' attribute"
 	assert len(data.author) == 2, f"expected 2 authors, got {len(data.author)}"
-	logger.info("  PASS: YAML round-trip succeeded")
+	assert len(data.article_tag) == 2, \
+		f"expected 2 article_tag items, got {len(data.article_tag)}"
+	logger.info("  PASS: YAML load succeeded")
 
 	# -- verify database operations --
 	logger.info("Testing database operations...")
@@ -174,5 +157,77 @@ if __name__ == '__main__':
 		result = session.query(AuthorCls).first()
 		assert result.name == "Alice"
 	logger.info("  PASS: database operations succeeded")
+
+	# -- verify join table string ref resolution --
+	logger.info("Testing join table string ref resolution...")
+	from vineland.truss.lsp import LSPState, MockLSPServerDocument
+	from vineland.truss.validate import CatalogYAML, collect_errors
+	from vineland.truss.validate import make_yaml_validator
+	import tempfile, os
+	# write example data to a temp file
+	with tempfile.NamedTemporaryFile(
+		mode='w', suffix='.yaml', delete=False) as fp:
+		fp.write(example_data)
+		temp_fn = fp.name
+	try:
+		# use the yaml instances from get_yaml which have our tags registered
+		yaml_main = get_yaml()
+		yaml_val = make_yaml_validator(Base)
+		data_raw = yaml_val.load(example_data)
+		data = yaml_main.load(example_data)
+		doc = MockLSPServerDocument(temp_fn)
+		catalog = CatalogYAML(raw=data_raw, alt=data, doc=doc)
+		# check no schema validation errors
+		errs = collect_errors(catalog, Base)
+		assert not errs, f"unexpected schema errors: {errs}"
+		logger.info("  PASS: no schema errors with string ref keys")
+		# test database insertion with string ref resolution
+		from sqlalchemy import event
+		from sqlite3 import Connection as SQLite3Connection
+		engine2 = create_engine('sqlite:///:memory:', echo=False)
+		@event.listens_for(engine2, "connect")
+		def _set_fk_pragma(dbapi_connection, _connection_record):
+			if isinstance(dbapi_connection, SQLite3Connection):
+				cursor = dbapi_connection.cursor()
+				cursor.execute("PRAGMA foreign_keys=ON;")
+				cursor.close()
+		Base.metadata.create_all(engine2)
+		from vineland.truss.lsp import bulk_insert_isolated
+		from vineland.truss.preprocess import resolve_join_refs
+		from vineland.truss.truss import YAMLAlchemy
+		heap_items = [(path, item) for path, item in catalog.nodes.items()
+			if isinstance(item, YAMLAlchemy)]
+		heap_alt = [item for path, item in heap_items
+			if len(path) == 2 and item.__tablename__ != 'document']
+		heap_regular = [item for item in heap_alt
+			if not getattr(type(item), '_is_join_table', False)]
+		heap_join = [item for item in heap_alt
+			if getattr(type(item), '_is_join_table', False)]
+		assert len(heap_join) == 2, \
+			f"expected 2 join table items, got {len(heap_join)}"
+		with Session(engine2, expire_on_commit=False).no_autoflush as session:
+			added, failed = bulk_insert_isolated(
+				session=session, objs=heap_regular)
+			assert not failed, f"unexpected insert failures: {failed}"
+			ref_errors = resolve_join_refs(session, Base)
+			assert not ref_errors, \
+				f"unexpected ref resolution errors: {ref_errors}"
+			added_j, failed_j = bulk_insert_isolated(
+				session=session, objs=heap_join)
+			assert not failed_j, \
+				f"unexpected join insert failures: {failed_j}"
+			# verify the article_tag rows have resolved IDs
+			ArticleTagCls = Base.__tables__['article_tag']
+			rows = session.query(ArticleTagCls).all()
+			assert len(rows) == 2, f"expected 2 article_tag rows, got {len(rows)}"
+			for row in rows:
+				assert row.article_id is not None, \
+					"article_id should be resolved"
+				assert row.tag_id is not None, \
+					"tag_id should be resolved"
+			logger.info(f"  resolved {len(rows)} article_tag rows")
+		logger.info("  PASS: join table string ref resolution succeeded")
+	finally:
+		os.unlink(temp_fn)
 
 	logger.info("=== All tests passed ===")

@@ -25,6 +25,7 @@ from pygls.workspace import TextDocument
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import make_truss_document
+from vineland.truss.truss import get_natural_key
 from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
 from vineland.truss.validate import CatalogYAML
 from vineland.truss.validate import collect_errors
@@ -264,6 +265,58 @@ def refine_db_error(err,catalog_y):
 		return candidates[0][0], column_name
 	return parent_path, None
 
+def _collect_values(data, table_key, nk):
+	"""recursively collect natural key values from raw YAML data for a
+	  given table key. handles nested tables (e.g. articles under authors)."""
+	found = []
+	if isinstance(data, dict):
+		for k, v in data.items():
+			if k == table_key and isinstance(v, list):
+				for entry in v:
+					if isinstance(entry, dict):
+						val = entry.get(nk)
+						if val is not None:
+							found.append(str(val))
+			else:
+				found.extend(_collect_values(v, table_key, nk))
+	elif isinstance(data, list):
+		for entry in data:
+			found.extend(_collect_values(entry, table_key, nk))
+	return found
+
+def _find_parent_table(data, cursor_line):
+	"""find the table containing the cursor by walking the structured YAML
+	  data and checking ruamel.yaml line positions. returns the table key
+	  (e.g. 'article_tag') or None."""
+	# collect (start_line, table_key) for every entry in the document
+	entries = []
+	_collect_entry_lines(data, entries)
+	entries.sort(key=lambda x: x[0])
+	# the parent is the last entry whose start line is at or before the cursor
+	parent = None
+	for start_line, table_key in entries:
+		if start_line <= cursor_line:
+			parent = table_key
+		else:
+			break
+	return parent
+
+def _collect_entry_lines(data, out, parent_key=None):
+	"""walk the YAML structure and collect (line, table_key) pairs for
+	  every dict entry found under a list."""
+	if isinstance(data, dict):
+		for k, v in data.items():
+			if isinstance(v, list):
+				for entry in v:
+					if isinstance(entry, dict) and hasattr(entry, 'lc'):
+						out.append((entry.lc.line, k))
+					_collect_entry_lines(entry, out, k)
+			else:
+				_collect_entry_lines(v, out, k)
+	elif isinstance(data, list):
+		for entry in data:
+			_collect_entry_lines(entry, out, parent_key)
+
 ### CLASSES
 
 class LSPState:
@@ -329,8 +382,25 @@ class LSPState:
 			try:
 				self.yaml.dump([obj],string_stream)
 			except Exception:
-				# dev: we need to figure out why this will not dump the
-				#   sqlalchemy.Table objects from our schema
+				# join tables (sqlalchemy.Table) cannot be dumped by the YAML
+				#   representer because their columns are bare foreign keys.
+				#   generate a fallback template from the table's column names
+				table = self.tables.get(key)
+				if table is not None:
+					cols = [c.name for c in table.columns
+						if c.name not in ('id','document_id')]
+					# for join tables, use base names instead of FK column names
+					#   so the template shows e.g. `article:` instead of `article_id:`
+					fk_targets = getattr(item, '_fk_targets', {})
+					if fk_targets:
+						fk_col_to_base = {fk_col: base_name
+							for base_name, (fk_col, _) in fk_targets.items()}
+						cols = [fk_col_to_base.get(c, c) for c in cols]
+					lines = [f'- !{key}']
+					for col in cols:
+						lines.append(f'  {col}:')
+					text_out = '\n'.join(lines) + '\n'
+					self.index[key]['template'] = text_out
 				continue
 			text_out = string_stream.getvalue()
 			string_stream.close()
@@ -399,10 +469,21 @@ class LSPState:
 		#   children when a parent is added to the session
 		heap_alt = [item for path,item in heap_items
 			if len(path) == 2 and item.__tablename__ != 'document']
-		logger.info(f'number of top-level rows: {len(heap_alt)}')
+		# separate join table items from regular items so we can insert
+		#   regular items first, resolve string references, then insert
+		#   join table items
+		heap_regular = [item for item in heap_alt
+			if not getattr(type(item), '_is_join_table', False)]
+		heap_join = [item for item in heap_alt
+			if getattr(type(item), '_is_join_table', False)]
+		logger.info(
+			f'top-level rows: {len(heap_regular)} regular, '
+			f'{len(heap_join)} join')
 		with Session(self.engine,
 			expire_on_commit=False).no_autoflush as session:
-			added,failed = bulk_insert_isolated(session=session,objs=heap_alt)
+			# insert regular items first
+			added,failed = bulk_insert_isolated(
+				session=session,objs=heap_regular)
 			for item, exc in failed:
 				path = heap_items_r[item]
 				validate_err.append(dict(
@@ -410,6 +491,31 @@ class LSPState:
 					item=item,
 					error=exc,
 					detail=exc._sql_message(),))
+			# resolve string references in join table entries now that
+			#   parent objects have IDs
+			if heap_join and not failed:
+				from vineland.truss.preprocess import resolve_join_refs
+				ref_errors = resolve_join_refs(session, self.base)
+				for ref_err in ref_errors:
+					inst = ref_err['instance']
+					path = heap_items_r.get(inst, ())
+					validate_err.append(dict(
+						path=path,
+						item=inst,
+						error=Exception(ref_err['message']),
+						detail=ref_err['message'],))
+			# insert join table items
+			if heap_join and not validate_err:
+				added_j, failed_j = bulk_insert_isolated(
+					session=session, objs=heap_join)
+				added.extend(added_j)
+				for item, exc in failed_j:
+					path = heap_items_r[item]
+					validate_err.append(dict(
+						path=path,
+						item=item,
+						error=exc,
+						detail=exc._sql_message(),))
 
 		# previously filtered subsequent errors but now we implemented a
 		#   rollback strategy instead
@@ -482,7 +588,7 @@ def make_server(target,**kwargs):
 			workspace_diagnostic_bare)
 	completions = server.feature(
 		types.TEXT_DOCUMENT_COMPLETION,
-		types.CompletionOptions(trigger_characters=['!']),)(
+		types.CompletionOptions(trigger_characters=['!', ':']),)(
 			completions_bare)
 
 ### LSP PULL SERVER
@@ -792,9 +898,79 @@ def completions_bare(
 				insert_text_format=types.InsertTextFormat.Snippet))
 		logger.critical(f'completions: returning {len(items)} items')
 		return items
-	else:
-		logger.critical(
-			f'completions: line does not end with {repr(trigger_text)}')
+	# FEATURE: value completions for join table FK references
+	# when the user types e.g. `article: ` on a join table row, offer
+	#   completions from the natural key values of the target table
+	stripped = current_line.strip()
+	if stripped.endswith(':') and not stripped.startswith('-'):
+		field_name = stripped[:-1].strip()
+		if field_name.isidentifier():
+			logger.debug(f'value completions: field_name={field_name}')
+			# find the parent table from the structured YAML data
+			parent_tag = None
+			if ls.data_raw is not None:
+				parent_tag = _find_parent_table(
+					ls.data_raw, params.position.line)
+			logger.debug(f'value completions: parent_tag={parent_tag}')
+			if parent_tag and parent_tag in ls.state.index:
+				cls = ls.state.index[parent_tag]['cls']
+				fk_targets = getattr(cls, '_fk_targets', {})
+				logger.debug(
+					f'value completions: fk_targets='
+					f'{list(fk_targets.keys())}')
+				if field_name in fk_targets:
+					_, target_table = fk_targets[field_name]
+					logger.debug(
+						f'value completions: target_table={target_table}')
+					# find the ORM class for the target table
+					target_cls = None
+					for entry in ls.state.index.values():
+						candidate = entry['cls']
+						if candidate.__tablename__ == target_table:
+							target_cls = candidate
+							break
+					if target_cls is not None:
+						nk = get_natural_key(target_cls)
+						logger.debug(
+							f'value completions: natural_key={nk}')
+						if nk is not None:
+							# collect natural key values from the raw data
+							values = _collect_values(
+								ls.data_raw, target_table, nk)
+							logger.debug(
+								f'value completions: collected '
+								f'{len(values)} values for '
+								f'{target_table}.{nk}')
+							# edit range covers the colon onward so the
+							#   result is `field: value` with a space
+							indent = len(current_line) - len(
+								current_line.lstrip())
+							colon_char = indent + len(field_name)
+							edit_start = types.Position(
+								line=params.position.line,
+								character=colon_char)
+							seen = set()
+							items = []
+							for val in values:
+								if val not in seen:
+									seen.add(val)
+									items.append(types.CompletionItem(
+										label=val,
+										text_edit=types.TextEdit(
+											range=types.Range(
+												start=edit_start,
+												end=params.position),
+											new_text=f': {val}'),
+										kind=(
+											types.CompletionItemKind
+											.Constructor),
+										insert_text_format=(
+											types.InsertTextFormat
+											.PlainText)))
+							logger.debug(
+								f'value completions: returning '
+								f'{len(items)} items for {field_name}')
+							return items
 	return []
 
 ### SANDBOX
@@ -821,6 +997,7 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	#   and not just the ones in the current schema. might want to separate them
 	# DEV no formal connection to vineland.truss.truss.make_truss_document,
 	#   which makes the !document tag, so we simply include it as a tag here
+	import pdb;pdb.set_trace()
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = \
 		[f'{v.yaml_tag} mapping' for v in Base.tables.values()] + \
 		['!document mapping']

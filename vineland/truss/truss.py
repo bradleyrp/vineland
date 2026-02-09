@@ -416,6 +416,18 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		logger.info(f'outbound keys: {keys_out}')
 		return keys_out
 
+def get_natural_key(cls):
+	"""return the natural key column name for a truss ORM class.
+	  checks _natural_key, then _unique_fields, then scans columns."""
+	if hasattr(cls, '_natural_key'):
+		return cls._natural_key
+	if hasattr(cls, '_unique_fields') and cls._unique_fields:
+		return cls._unique_fields[0]
+	for col in cls.__table__.columns:
+		if col.unique and not col.primary_key:
+			return col.name
+	return None
+
 ### OPERATIONS
 ### functions that act on truss classes
 
@@ -517,7 +529,71 @@ def make_truss_document(Base):
 			'__table__':table,
 			'__tablename__':table_name,}
 		cls = type(table_name_alt, (Base,), attrs)
+		# mark this as a join table and compute FK targets for string ref
+		#   resolution. for article_tag this produces _fk_targets =
+		#   {'article': ('article_id', 'article'), 'tag': ('tag_id', 'tag')}
+		cls._is_join_table = True
+		cls._fk_targets = {}
+		for col in table.columns:
+			if col.name in ('id', 'document_id'):
+				continue
+			for fk in col.foreign_keys:
+				target_table = fk.column.table.name
+				base_name = col.name.removesuffix('_id')
+				cls._fk_targets[base_name] = (col.name, target_table)
+		# join tables have no user-facing required columns because the FK
+		#   columns are resolved automatically from string references
+		cls._columns_required = set()
+		# attach a custom from_yaml that handles string references by
+		#   storing them as pending refs for later resolution
+		def _make_join_from_yaml(join_cls):
+			@classmethod
+			def from_yaml(cls, constructor, node):
+				data = {}
+				instance = None
+				if isinstance(node, ruamel.yaml.nodes.MappingNode):
+					data = ruamel.yaml.constructor.SafeConstructor.\
+						construct_mapping(constructor, node, deep=True)
+					try:
+						pending = {}
+						cleaned = {}
+						for key, val in data.items():
+							if (key in cls._fk_targets and
+								isinstance(val, str)):
+								fk_col, _ = cls._fk_targets[key]
+								pending[key] = val
+								cleaned[fk_col] = None
+							elif key in cls._fk_targets and isinstance(val, int):
+								fk_col, _ = cls._fk_targets[key]
+								cleaned[fk_col] = val
+							else:
+								cleaned[key] = val
+						instance = cls(**cleaned)
+						instance._pending_refs = pending
+						instance._exception_report = None
+					except Exception as exc:
+						logger.info(
+							f'caught exception when creating join table '
+							f'instance ({cls.__name__}): {exc}')
+						instance = YAMLAlchemyPlaceHolder(**data)
+						instance._exception_report = dict(
+							exception=exc,
+							data=data)
+						instance._columns_required = cls._columns_required
+						instance._columns_all = cls._columns_all
+						instance.__tablename__ = cls.__tablename__
+					cls.__rows__[cls].append(weakref.ref(instance))
+					return instance
+			return from_yaml
+		cls.from_yaml = _make_join_from_yaml(cls)
+		# re-register the YAML constructor because __init_subclass__
+		#   registered the parent from_yaml before we overrode it
+		yaml.register_class(cls)
 		tables[table_name] = cls
+		# register in __tables__ explicitly because type() bypasses the
+		#   DeclarativeAttributeIntercept metaclass so __init_subclass__
+		#   does not fire for join table classes
+		Base.__tables__[table_name] = cls
 
 	# apply order to the root-level tables in the document
 	table_order = dict([(i,ii)

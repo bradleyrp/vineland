@@ -32,7 +32,6 @@ def cli_group(ctx,debug):
 	ctx.ensure_object(dict)
 	ctx.obj['DEBUG'] = debug
 
-
 @cli_group.group('lsp')
 @click.help_option('-h','--help')
 @click.option('--debug','-D',is_flag=True,default=False)

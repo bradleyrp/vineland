@@ -79,7 +79,12 @@ class CatalogYAML:
 		for path,item in self.leaves.items():
 			# a handler elsewhere allows us to delve with attributes, which is
 			#   critical to traversing the tree representation of our YAML doc
-			self.nodes[path] = delve(self.alt,*path)
+			try:
+				self.nodes[path] = delve(self.alt,*path)
+			except (AttributeError, KeyError, IndexError):
+				# join table string ref keys like 'article' and 'tag' do not
+				#   exist as attributes on the ORM object so we skip them
+				pass
 		# map the YAML text
 		if self.doc is not None:
 			self.make_yaml_map()
@@ -162,7 +167,9 @@ def collect_errors(catalog,base):
 			keys_need = item._columns_required
 			keys_opt = item._columns_all
 			keys_relns = joiner.get(item.__tablename__,set())
-			keys_extra = keys_has - keys_need - keys_relns - keys_opt
+			fk_base_names = set(getattr(item, '_fk_targets', {}).keys())
+			keys_extra = keys_has - keys_need - keys_relns - keys_opt \
+				- fk_base_names
 			keys_miss = keys_need - keys_has
 			# always report when an exception was raised during construction,
 			#   even if there are no missing or extra keys, because the error

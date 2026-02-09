@@ -16,31 +16,7 @@ from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 
 from vineland import truss_base
-
-example_data = """\
-!document
-author:
-- !author
-  name: Alice
-  article:
-  - !article
-    title: SQLAlchemy 2.0
-    body: An introduction to SQLAlchemy 2.0.
-    created_at: '2025-10-30 10:48:56'
-    media_file:
-    - !media_file
-      filename: sqlalchemy.png
-      mime_type: image/png
-      uploaded_at: '2025-10-30 10:48:56'
-    comment:
-    - !comment
-      content: Great article!
-      created_at: '2025-10-30 10:48:56'
-- !author
-  name: Alice
-tag: []
-article_tag: []
-"""
+from vineland.truss.tests.settings import yaml_document_example as example_data
 
 @truss_base
 class Base:
@@ -66,6 +42,7 @@ article_tag = Table(
 
 class Article(Base):
 	__tablename__ = "article"
+	_natural_key = 'title'
 	id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 	title: Mapped[str] = mapped_column(String(200), nullable=False)
 	body: Mapped[str] = mapped_column(String, nullable=False)
