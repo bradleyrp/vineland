@@ -2,13 +2,11 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Test for the Schema DSL.
+Test for the Schema DSL using the TrussBase format.
 
-Defines the same schema as test/schema.py using the DSL and verifies
+Defines the same schema as tests/schema.py using the DSL and verifies
 structural equivalence with the hand-written version.
 """
-
-# via anthropic opus 4.5 via claude code
 
 import logging
 import datetime as dt
@@ -16,26 +14,25 @@ from typing import Annotated
 from io import StringIO
 
 from sqlalchemy import create_engine, inspect as sql_inspect
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, validates
 from ruamel.yaml import YAML
 
-from vineland.truss.schema import Schema, Unique, MaxLen
+from vineland.truss.schema import TrussBase, Unique, MaxLen
 from vineland.truss.truss import make_truss_document, get_yaml
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# -- DSL schema definition --
+# -- DSL schema definition using the TrussBase format --
 
-schema = Schema(table_order=['author', 'tag', 'article_tag'])
+class Base(TrussBase):
+	_table_order = ['author', 'tag', 'article_tag']
 
-@schema.table
-class Author:
+class Author(Base):
 	name: Annotated[str, Unique, MaxLen(120)]
 	article: list["Article"]
 
-@schema.table
-class Article:
+class Article(Base):
 	title: Annotated[str, MaxLen(200)]
 	body: str
 	created_at: dt.datetime = None
@@ -44,25 +41,27 @@ class Article:
 	comment: list["Comment"]
 	tag: list["Tag"]
 
-@schema.table
-class Tag:
+class Tag(Base):
 	name: Annotated[str, Unique, MaxLen(80)]
 	article: list["Article"]
 
-@schema.table
-class MediaFile:
+class MediaFile(Base):
 	filename: Annotated[str, MaxLen(200)]
 	mime_type: Annotated[str, MaxLen(50)] = None
 	uploaded_at: dt.datetime = None
 	article: "Article" = None
 
-@schema.table
-class Comment:
+class Comment(Base):
 	content: Annotated[str, MaxLen(500)]
 	created_at: dt.datetime = None
 	article: "Article" = None
 
-Base = schema.base()
+	# custom validator to demonstrate method pass-through
+	@validates('content')
+	def validate_content(self, key, value):
+		if value and len(value) > 500:
+			raise ValueError('content exceeds 500 characters')
+		return value
 
 # -- example data for YAML round-trip --
 
@@ -86,14 +85,14 @@ author:
       content: Great article!
       created_at: '2025-10-30 10:48:56'
 - !author
-  name: Alice
+  name: Bob
 tag: []
 article_tag: []
 """
 
 if __name__ == '__main__':
 
-	logger.info("=== Schema DSL Test ===")
+	logger.info("=== Schema DSL Test (TrussBase format) ===")
 
 	# -- verify tables registered --
 	tables = Base.__tables__
@@ -119,15 +118,21 @@ if __name__ == '__main__':
 			f"  FAIL: {table_name} required={actual}, expected={expected}"
 	logger.info("  PASS: all _columns_required match")
 
+	# -- verify custom validator was preserved --
+	comment_cls = tables['comment']
+	assert hasattr(comment_cls, 'validate_content'), \
+		"custom validator validate_content was not preserved on Comment"
+	logger.info("  PASS: custom validator preserved")
+
 	# -- verify make_truss_document --
-	# NOTE must run before sql_inspect, which triggers mapper configuration
+	# note: must run before sql_inspect, which triggers mapper configuration
 	#   and prevents make_truss_document from adding document FK via setattr
 	logger.info("Creating truss document...")
 	make_truss_document(Base)
 	logger.info("  PASS: make_truss_document(Base) succeeded")
 
 	# -- verify relationships --
-	# NOTE checked after make_truss_document so document rels are included
+	# note: checked after make_truss_document so document rels are included.
 	#   tables in _table_order get document relationships; others do not
 	expected_rels = {
 		'author': {'article', 'document'},
@@ -153,7 +158,6 @@ if __name__ == '__main__':
 	yaml.dump(data, stream)
 	text = stream.getvalue().strip('')
 	logger.info(f"  Loaded YAML document, dumped {len(text)} chars")
-	# verify structure
 	assert hasattr(data, 'author'), "document missing 'author' attribute"
 	assert len(data.author) == 2, f"expected 2 authors, got {len(data.author)}"
 	logger.info("  PASS: YAML round-trip succeeded")

@@ -487,6 +487,10 @@ def make_truss_document(Base):
 	"""
 	Automatically annotate a schema so it can be used in a document.
 	"""
+	# resolve TrussBase wrapper to the real SQLAlchemy DeclarativeBase
+	#   when using the schema DSL with lazy finalization
+	if hasattr(Base, '_real_base') and Base._real_base is not None:
+		Base = Base._real_base
 	tables = Base.__tables__
 	if 'document' in tables:
 		raise AssertionError('collision on the table named "document"')

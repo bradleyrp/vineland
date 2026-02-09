@@ -554,6 +554,17 @@ class Schema:
 					attrs[f'validates_{col_name}'] = \
 						_make_date_validator(col_name)
 
+			# copy user-defined methods and class attributes from the
+			#   blueprint. this preserves @validates decorators, custom
+			#   methods, and overrides for auto-generated attributes like
+			#   serialize_rules
+			for attr_name, val in bp.__dict__.items():
+				if attr_name.startswith('__'):
+					continue
+				if attr_name in getattr(bp, '__annotations__', {}):
+					continue
+				attrs[attr_name] = val
+
 			# create the class via type()
 			new_cls = type(class_name, (Base,), attrs)
 			created_classes[class_name] = new_cls
