@@ -19,6 +19,7 @@
 
 NAME = vineland
 CLI_HOOK = vv
+SHORTNAME = vv
 CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
@@ -144,7 +145,7 @@ $(LOCAL_VENV)/etc/profile.zsh: FORCE
 
 .PHONY: subl
 subl:
-	subl --project vl.sublime-project
+	subl --project ${SHORTNAME}.sublime-project
 
 ### FEATURE: bloat checks
 .PHONY: lint
