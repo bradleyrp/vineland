@@ -19,6 +19,7 @@
 
 NAME = vineland
 CLI_HOOK = vv
+CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
 CONFIG_PATH=~/.config/vineland
@@ -127,8 +128,8 @@ cleanall:
 #   note that this is activated by go.sh but not standard venv activation
 define AUTOCOMPLETE_HOOKS
 autoload -Uz compinit && compinit
-eval $$(_VV_COMPLETE=zsh_source ${CLI_HOOK})
-_VV_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
+eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
+_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
 source ${CONFIG_COMPLETION}
 endef
 export AUTOCOMPLETE_HOOKS
