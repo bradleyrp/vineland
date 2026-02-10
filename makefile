@@ -144,8 +144,11 @@ $(LOCAL_VENV)/etc/profile.zsh: FORCE
 ### FEATURE: sublime text
 
 .PHONY: subl
-subl:
+subl: ${SHORTNAME}.sublime-project
 	subl --project ${SHORTNAME}.sublime-project
+# prompt the user to rename the project file when forking this single branch
+${SHORTNAME}.sublime-project:
+	@echo "error: create a sublime project file"
 
 ### FEATURE: bloat checks
 .PHONY: lint
