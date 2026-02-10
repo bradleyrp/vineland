@@ -14,5 +14,7 @@ dev*.py
 build/
 # ignore failsafe backup
 .backup
+# ignore tooling caches
+.mypy_cache
 # ignore uv.lock because this code should be more portable
 uv.lock

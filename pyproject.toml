@@ -30,6 +30,10 @@ dependencies = [
     "pyright",
 ]
 
+# note you can develop in tandem by linking dependents to vineland
+#   [tool.uv.sources]
+#   vineland = { path = "/absolute/path/to/vineland", editable = true }  
+
 [project.scripts]
 vv = "vineland.__main__:cli_hook"
 
