@@ -9,9 +9,9 @@
 #   - make install asks you to build a venv with uv if available otherwise venv
 #   - installs hooks into the profile in the venv for e.g. tab completions
 # to reuse the code, take the following steps:
-#   1. select a name for the command associated with the project (CLI_HOOK)
-#   2. update the pyproject.toml with metadata
-#   3. rename vineland/ and update project.scripts in pyproject.toml
+#   1. if using a CLI, update the name of the CLI_HOOK
+#   2. update the pyproject.toml with metadata, the project.scripts, etc
+#   3. rename the module at ./vineland/
 #   4. remove the "./.git" folder and run "git init"
 
 ### SETTINGS
@@ -19,6 +19,8 @@
 NAME = vineland
 CLI_HOOK = vv
 SHORTNAME = vv
+# the project name is used in the config scripts and root module
+# the CLI hook is a command in pyproject.toml project.scripts
 CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
