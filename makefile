@@ -19,10 +19,11 @@
 
 NAME = vineland
 CLI_HOOK = vv
+CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
-CONFIG_PATH=~/.config/vineland
-CONFIG_COMPLETION=${CONFIG_PATH}/vl-complete.zsh
+CONFIG_PATH=~/.config/${NAME}
+CONFIG_COMPLETION=${CONFIG_PATH}/${CLI_HOOK}-completer.zsh
 
 ALL: help
 help:
@@ -77,8 +78,6 @@ install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
 		python -m ensurepip --default-pip && \
 		python -m pip install -U -e '.'; \
 	fi
-	@echo "installing custom osp for use with spack python"
-	cp -av native/osp $(LOCAL_VENV)/bin
 
 .PHONY: check
 check:
@@ -127,8 +126,8 @@ cleanall:
 #   note that this is activated by go.sh but not standard venv activation
 define AUTOCOMPLETE_HOOKS
 autoload -Uz compinit && compinit
-eval $$(_VV_COMPLETE=zsh_source ${CLI_HOOK})
-_VV_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
+eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
+_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
 source ${CONFIG_COMPLETION}
 endef
 export AUTOCOMPLETE_HOOKS
@@ -150,9 +149,9 @@ subl:
 ### FEATURE: bloat checks
 .PHONY: lint
 lint:
-	flake8 vineland/ --max-complexity 15 --select=C901
-	vulture vineland/ --min-confidence 80
-	pylint vineland/ --disable=all --enable=duplicate-code 
+	flake8 ${NAME}/ --max-complexity 15 --select=C901
+	vulture ${NAME}/ --min-confidence 80
+	pylint ${NAME}/ --disable=all --enable=duplicate-code
 
 ### FEATURE: failsafe backup
 
@@ -164,7 +163,7 @@ failsafe:
 	--exclude='.backup' \
 	--exclude='.mypy_cache' \
 	--exclude='.ruff_cache' \
-	--exclude='vineland.egg-info' \
+	--exclude="${NAME}".egg-info \
 	--exclude='__pycache__' \
 	--exclude='*.pyc' \
 	./ ./.backup/
