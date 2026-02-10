@@ -18,7 +18,7 @@
 
 NAME = vineland
 CLI_HOOK = vv
-SHORTNAME = vv
+SHORTNAME = vl
 # the project name is used in the config scripts and root module
 # the CLI hook is a command in pyproject.toml project.scripts
 CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
