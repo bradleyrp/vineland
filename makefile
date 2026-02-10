@@ -9,11 +9,10 @@
 #   - make install asks you to build a venv with uv if available otherwise venv
 #   - installs hooks into the profile in the venv for e.g. tab completions
 # to reuse the code, take the following steps:
-#   1. rename vineland and the CLI command "vv" in the settings below
+#   1. select a name for the command associated with the project (CLI_HOOK)
 #   2. update the pyproject.toml with metadata
-#   3. update the setup.cfg with dependencies
-#   4. rename vineland/cli.py and start building your own module
-#   5. remove the "./.git" folder and run "git init"
+#   3. rename vineland/ and update project.scripts in pyproject.toml
+#   4. remove the "./.git" folder and run "git init"
 
 ### SETTINGS
 
@@ -123,7 +122,6 @@ cleanall:
 
 # tab completion hooks for the profile
 #   via https://click.palletsprojects.com/en/8.1.x/shell-completion/
-#   align the use of ~/.config/vineland with other vineland features
 #   note that this is activated by go.sh but not standard venv activation
 define AUTOCOMPLETE_HOOKS
 autoload -Uz compinit && compinit
