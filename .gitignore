@@ -1,5 +1,5 @@
 # ignore setuptools_scm version
-vineland/_version.py
+_version.py
 # ignore virtual environment
 .venv/
 # ignore build files
@@ -7,7 +7,7 @@ vineland/_version.py
 __pycache__
 *.egg-info
 # ignore sublime text workspace
-vl.sublime-workspace
+*.sublime-workspace
 # ignore failsafe backup
 .backup
 # ignore tooling caches
