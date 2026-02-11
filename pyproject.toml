@@ -39,18 +39,6 @@ dev = [
     "vulture",
 ]
 
-[project.optional-dependencies]
-dev = [
-    # type checking, note that we also install these in Sublime Text
-    "pyright",
-    "pylsp-mypy",
-    "ruff",
-    # linting
-    "flake8",
-    "pylint",
-    "vulture",
-]
-
 # note you can develop in tandem by linking dependents to vineland
 #   [tool.uv.sources]
 #   vineland = { path = "/absolute/path/to/vineland", editable = true }  
@@ -84,26 +72,29 @@ ignore = [
     "E722", # do not use bare 'except'
     "E741", # ambiguous variable name
     "E117", # over-indented
-    # see .flake8 for allowed errors and warnings in flake8 via make lint
-	# W191, # indentation contains tabs
+    # index of warnings retained here for reference. see .flake8 for allowed
+    #   errors and warnings in flake8 via make lint
 	# E101, # indentation contains mixed spaces and tabs
-	# E231, # missing whitespace after ','
+	# E117, # over-indented (flake8 does not like tab indentation)
 	# E122, # continuation line missing indentation or outdented
 	# E123, # closing bracket does not match indentation
+	# E125, # continuation line indentation
 	# E126, # continuation line over-indented for hanging indent
 	# E128, # continuation line under-indented for visual indent
+	# E131, # continuation line unaligned for hanging indent
 	# E226, # missing whitespace around arithmetic operator
-	# W504, # line break after binary operator
-	# E125, # continuation line indentation
-	# E704, # multiple statements on one line (def)
-	# E302, # expected 2 blank lines, found 1
+	# E231, # missing whitespace after ','
+	# E266, # too many leading '#' for block comment
 	# E301, # expected 1 blank line, found 0
-	# E501, # line too long (84 > 79 characters)
-	# E117, # over-indented (flake8 does not like tab indentation)
+	# E302, # expected 2 blank lines, found 1
 	# E305, # expected 2 blank lines after class or function definition, found 1
 	# E306, # expected 1 blank line before a nested definition, found 0
-	# E266, # too many leading '#' for block comment
-	# E131, # continuation line unaligned for hanging indent
+	# E501, # line too long (84 > 79 characters)
+	# E704, # multiple statements on one line (def)
+	# E722, # do not use bare 'except'
+	# E741, # ambiguous variable name 'O'
+	# W191, # indentation contains tabs
+	# W504, # line break after binary operator
 ]
 
 [tool.pyright]
