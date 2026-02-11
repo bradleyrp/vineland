@@ -9,21 +9,23 @@
 #   - make install asks you to build a venv with uv if available otherwise venv
 #   - installs hooks into the profile in the venv for e.g. tab completions
 # to reuse the code, take the following steps:
-#   1. rename vineland and the CLI command "vv" in the settings below
-#   2. update the pyproject.toml with metadata
-#   3. update the setup.cfg with dependencies
-#   4. rename vineland/cli.py and start building your own module
-#   5. remove the "./.git" folder and run "git init"
+#   1. if using a CLI, update the name of the CLI_HOOK
+#   2. update the pyproject.toml with metadata, the project.scripts, etc
+#   3. rename the module at ./vineland/
+#   4. remove the "./.git" folder and run "git init"
 
 ### SETTINGS
 
 NAME = vineland
 CLI_HOOK = vv
+SHORTNAME = vl
+# the project name is used in the config scripts and root module
+# the CLI hook is a command in pyproject.toml project.scripts
 CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
-CONFIG_PATH=~/.config/vineland
-CONFIG_COMPLETION=${CONFIG_PATH}/vl-complete.zsh
+CONFIG_PATH=~/.config/${NAME}
+CONFIG_COMPLETION=${CONFIG_PATH}/${CLI_HOOK}-completer.zsh
 
 ALL: help
 help:
@@ -70,16 +72,22 @@ test:
 
 .PHONY: install
 # use uv to link editable packages via tool.uv.sources in pyproject.toml
+# use EXTRAS=dev to install optional dependencies e.g. make install EXTRAS=dev
+EXTRAS ?=
+INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
 	@if [ -x "$$(command -v uv)" ]; then \
-		set -x; uv pip install -U -e '.'; \
+		set -x; uv pip install -U -e $(INSTALL_SPEC); \
 	else \
 		source ./$(LOCAL_VENV)/bin/activate && \
 		python -m ensurepip --default-pip && \
-		python -m pip install -U -e '.'; \
+		python -m pip install -U -e $(INSTALL_SPEC); \
 	fi
-	@echo "installing custom osp for use with spack python"
-	cp -av native/osp $(LOCAL_VENV)/bin
+
+# development environment carries extra dependencies
+.PHONY: develop
+develop:
+	make install EXTRAS=dev
 
 .PHONY: check
 check:
@@ -145,15 +153,20 @@ $(LOCAL_VENV)/etc/profile.zsh: FORCE
 ### FEATURE: sublime text
 
 .PHONY: subl
-subl:
-	subl --project vl.sublime-project
+subl: ${SHORTNAME}.sublime-project
+	subl --project ${SHORTNAME}.sublime-project
+${SHORTNAME}.sublime-project:
+	@echo "error: create a sublime project file" \
+		"${SHORTNAME}.sublime-project or update the makefile"
+	exit 1
 
-### FEATURE: bloat checks
+### FEATURE: bloat lint and type checks
 .PHONY: lint
 lint:
-	flake8 vineland/ --max-complexity 15 --select=C901
+	flake8 vineland/ --max-complexity 15
 	vulture vineland/ --min-confidence 80
 	pylint vineland/ --disable=all --enable=duplicate-code 
+	ruff check vineland
 
 ### FEATURE: failsafe backup
 
@@ -165,7 +178,7 @@ failsafe:
 	--exclude='.backup' \
 	--exclude='.mypy_cache' \
 	--exclude='.ruff_cache' \
-	--exclude='vineland.egg-info' \
+	--exclude="${NAME}".egg-info \
 	--exclude='__pycache__' \
 	--exclude='*.pyc' \
 	./ ./.backup/

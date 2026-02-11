@@ -3,6 +3,7 @@
     [
         {
             "path": ".",
+            "folder_exclude_patterns": [".backup"]
         }
     ],
     "settings":
@@ -30,15 +31,16 @@
                     //   rope, autopep8, yapf
                     // disfavored plugins follow
                     // mccabe is OK but often use complex branches so set high
+                    //   Schema.base has complexity 81 so threshold must exceed it
                     "pylsp.plugins.mccabe.enabled": true,
-                    "pylsp.plugins.mccabe.threshold": 25,
+                    "pylsp.plugins.mccabe.threshold": 100,
                     // pylint appears to be available, not sure how it was
                     //   installed. also not sure how to disable warnings, and
                     //   it installs many many warnings
                     "pylsp.plugins.pylint.enabled": false,
                     "pylsp.plugins.pyflakes.enabled": false,
                     // mypy catches ORM-related issues versus pyright
-                    "pylsp.plugins.mypy.enabled": true,
+                    "pylsp.plugins.pylsp_mypy.enabled": true,
                 },
             },
             // fast linter for python
@@ -46,10 +48,7 @@
             "LSP-ruff":
             {
                 "enabled": true,
-                "settings":
-                {
-                    "command": "./.venv/bin/ruff-lsp",
-                },
+                "settings": {}
             },
             // dev: LSP-pyright is failing. you need to hardcode the path to 
             //   node below. installing pyright via setup.cfg into the
