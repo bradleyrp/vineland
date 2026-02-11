@@ -72,14 +72,22 @@ test:
 
 .PHONY: install
 # use uv to link editable packages via tool.uv.sources in pyproject.toml
+# use EXTRAS=dev to install optional dependencies e.g. make install EXTRAS=dev
+EXTRAS ?=
+INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
 	@if [ -x "$$(command -v uv)" ]; then \
-		set -x; uv pip install -U -e '.'; \
+		set -x; uv pip install -U -e $(INSTALL_SPEC); \
 	else \
 		source ./$(LOCAL_VENV)/bin/activate && \
 		python -m ensurepip --default-pip && \
-		python -m pip install -U -e '.'; \
+		python -m pip install -U -e $(INSTALL_SPEC); \
 	fi
+
+# development environment carries extra dependencies
+.PHONY: develop
+develop:
+	make install EXTRAS=dev
 
 .PHONY: check
 check:
@@ -151,12 +159,13 @@ ${SHORTNAME}.sublime-project:
 		"${SHORTNAME}.sublime-project or update the makefile"
 	exit 1
 
-### FEATURE: bloat checks
+### FEATURE: bloat lint and type checks
 .PHONY: lint
 lint:
-	flake8 ${NAME}/ --max-complexity 15 --select=C901
-	vulture ${NAME}/ --min-confidence 80
-	pylint ${NAME}/ --disable=all --enable=duplicate-code
+	flake8 vineland/ --max-complexity 15
+	vulture vineland/ --min-confidence 80
+	pylint vineland/ --disable=all --enable=duplicate-code 
+	ruff check vineland
 
 ### FEATURE: failsafe backup
 

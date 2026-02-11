@@ -1,4 +1,22 @@
 [flake8]
-max-line-length = 80
-tab-size = 4
-select = E501
+# see pyproject.toml for an index of ignored warnings
+extend-ignore =
+	E101,
+	E117,
+	E122,
+	E123,
+	E125,
+	E126,
+	E128,
+	E131,
+	E226,
+	E231,
+	E266,
+	E301,
+	E302,
+	E305,
+	E306,
+	E501,
+	E704,
+	W191,
+	W504,
