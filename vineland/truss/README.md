@@ -1,12 +1,16 @@
-# vineland.truss.schema
+# Truss
 
-A schema DSL for generating SQLAlchemy models from simple annotated Python classes. Models are compatible with the truss YAML serialization layer and associated LSP features.
+This module creates a mediated YAML interface to a database.
+
+The `vineland.truss` (truss) module provides a simple method for using a domain-specific language (DSL) to create schema for storing data backed by a SQLAlchemy database that can be written to a YAML file with custom tags and validated with simple rules either independently or inside of a language server protocol (LSP) extension to an editor. The LSP features make it easier to work with structured data in the YAML document, thereby making it a simple client for working with a database.
+
+Truss provides two mututally exclusive methods for definint a schema. First, the DSL version provides a simple definition (see tests at `vineland.truss.tests.schema_dsl`). Second, we retain the so-called raw version of our schema in a separate test (see tests at `vineland.truss.tests.schema`) to demonstrate that it is possible to define your model directly using SQLAlchemy in a way that reaps the benefits of the YAML interface. This second form also demonstrates the benefits of the DSL by showing the reader the requirement to manually define relationships between the objects and also filter some of the explicit, cascading foreign keys in order to write them directly in SQLAlchemy and later read them from a more concise YAML document.
 
 ## Defining a schema
 
 The preferred way to define a schema is to subclass `TrussBase` and then subclass from that base. The DSL infers SQLAlchemy columns, foreign keys, relationships, and join tables from type annotations.
 
-```python
+``` python
 from vineland.truss.schema import TrussBase, Unique, MaxLen
 from typing import Annotated
 import datetime as dt
@@ -47,7 +51,7 @@ class Comment(Base):
 
 You can also define a schema using the `Schema` class and `@schema.table` decorator. This is equivalent to the `TrussBase` approach but requires an explicit `schema.base()` call to finalize.
 
-```python
+``` python
 from vineland.truss.schema import Schema, Unique, MaxLen
 from typing import Annotated
 
@@ -73,15 +77,15 @@ Base = schema.base()
 
 Bare Python types map to SQLAlchemy column types:
 
-| Annotation | SQLAlchemy Type |
-|---|---|
-| `str` | `String` |
-| `int` | `Integer` |
-| `float` | `Float` |
-| `bool` | `Boolean` |
-| `datetime.datetime` | `DateTime(timezone=True)` |
-| `datetime.date` | `Date` |
-| `list[str]` | `String` (JSON-serialized) |
+| Annotation          | SQLAlchemy Type            |
+|---------------------|----------------------------|
+| `str`               | `String`                   |
+| `int`               | `Integer`                  |
+| `float`             | `Float`                    |
+| `bool`              | `Boolean`                  |
+| `datetime.datetime` | `DateTime(timezone=True)`  |
+| `datetime.date`     | `Date`                     |
+| `list[str]`         | `String` (JSON-serialized) |
 
 ### Column markers
 
@@ -108,7 +112,7 @@ Relationships are expressed by referencing other class names:
 
 Methods defined on blueprint classes are preserved on the generated SQLAlchemy model. This includes `@validates` decorators and any other custom methods. The DSL auto-generates validators for `datetime` and `date` fields, but user-defined validators override them.
 
-```python
+``` python
 from sqlalchemy.orm import validates
 
 class Comment(Base):
@@ -123,11 +127,11 @@ class Comment(Base):
         return value
 ```
 
-## table_order
+## `table_order`
 
 The `_table_order` attribute controls which tables appear as top-level keys in the `!document` root when using `make_truss_document`. Tables not in this list are only reachable as nested children.
 
-```python
+``` python
 class Base(TrussBase):
     _table_order = ['author', 'tag', 'article_tag']
 ```
@@ -154,7 +158,7 @@ The preprocessing step transforms raw (human-authored) YAML into mature truss-co
 
 The `!cat` tag concatenates a sequence of strings into a single scalar value. This is useful for constructing paths or other composite strings from reusable fragments.
 
-```yaml
+``` yaml
 root: !cat
 - /Users/ryb/worker/cache/envs/
 - *name
@@ -162,7 +166,7 @@ root: !cat
 
 After preprocessing, this resolves to:
 
-```yaml
+``` yaml
 root: /Users/ryb/worker/cache/envs/sandbox
 ```
 
@@ -184,7 +188,7 @@ The full preprocessing pipeline for a raw YAML document:
 
 ### Schema definition
 
-```python
+``` python
 from vineland.truss.schema import TrussBase, Unique, MaxLen
 from typing import Annotated
 import datetime as dt
@@ -223,7 +227,7 @@ class Comment(Base):
 
 ### Example YAML document
 
-```yaml
+``` yaml
 !document
 author:
 - !author
@@ -250,9 +254,9 @@ article_tag: []
 
 ## LSP sandbox
 
-The truss module includes an LSP server for validating YAML documents in Sublime Text. To set up a sandbox for testing:
+The truss module includes an LSP server for validating YAML documents in Sublime Text. You can use the following test to demonstrate the sandbox.
 
-```bash
+``` bash
 rm -rf ~/.config/vineland ~/worker/sandbox
 cd ~/worker
 NAME=sandbox
@@ -274,6 +278,10 @@ This creates a Sublime Text project with the custom LSP server configured. The L
 
 You can also validate a YAML file from the command line without starting the LSP:
 
-```bash
+``` bash
 vv truss lsp validate -t schema.py -f data.yaml
 ```
+
+## Future Work
+
+In the future, this code requires some development. We need to index all of the possible relationships that it can use. We currently store one-to-many relationships in a nested format in YAML with separate join tables for many-to-many relationships, but more rigorous testing would be important. It is also important to include LSP features for other editors (e.g. helix) and ensure that the LSP features could be woven into the repository that hosts the schema or accessed via the `vineland` config files.

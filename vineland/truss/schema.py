@@ -234,7 +234,7 @@ class Schema:
 		self._blueprint_map[name] = cls
 		return cls
 
-	def base(self):
+	def base(self):  # noqa: C901
 		"""
 		Generate all SQLAlchemy models and return a truss-compatible Base.
 		"""

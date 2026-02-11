@@ -145,6 +145,7 @@ def yaml_alchemy_serializer(obj):
 
 class YAMLAlchemy:
 	yaml_tag = ''
+	__tablename__: str
 	# we retain an option to skip the sqlalchemy_serializer dependency, however
 	#   note both options use the same column-order preserving to_yaml function
 	use_serializer = True
@@ -165,6 +166,10 @@ class YAMLAlchemy:
 		else:
 			# custom serializer maintains column order
 			cleaned = yaml_alchemy_serializer(node)
+		# normalize keys to plain str because SQLAlchemy's quoted_name
+		#   subclass (from join table columns) is not recognized by the
+		#   YAML representer
+		cleaned = {str(k): v for k, v in cleaned.items()}
 		return representer.represent_mapping(cls.yaml_tag,cleaned)
 
 	@classmethod
@@ -302,12 +307,12 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 
 	# previously used the three-argument call to type to programmatically derive
 	#   a class from SerializerMixin, YAMLAlchemy, and DeclarativeBase but this
-	#   was clunky. instead, we inherit into a single class, TrussBaseRaw, to keep
-	#   all of the features modular. YAMLAlchemy handles the YAML portions while
-	#   TrussBaseRaw allows us to refer to YAMLAlchemy in serialize_types to use
-	#   the sqlalchemy_serializer and also provides a method for tracking the
-	#   classes that inherit TrussBaseRaw via DeclarativeBase and hence allow us
-	#   to provide the get_instances method
+	#   was clunky. instead, we inherit into a single class, TrussBaseRaw, to
+	#   keep all of the features modular. YAMLAlchemy handles the YAML portions
+	#   while TrussBaseRaw allows us to refer to YAMLAlchemy in serialize_types
+	#   to use the sqlalchemy_serializer and also provides a method for tracking
+	#   the classes that inherit TrussBaseRaw via DeclarativeBase and hence
+	#   allow us to provide the get_instances method
 
 	# you can override the built-in serializer and use your own. doing this is
 	#   also equivalent to setting the use_serializer flag to False above. in
@@ -495,7 +500,7 @@ def alchemy_session(
 ### DOCUMENT
 ### automatically convert a schema into a document legible to the LSP
 
-def make_truss_document(Base):
+def make_truss_document(Base):  # noqa: C901
 	"""
 	Automatically annotate a schema so it can be used in a document.
 	"""
@@ -563,7 +568,8 @@ def make_truss_document(Base):
 								fk_col, _ = cls._fk_targets[key]
 								pending[key] = val
 								cleaned[fk_col] = None
-							elif key in cls._fk_targets and isinstance(val, int):
+							elif (key in cls._fk_targets and
+								isinstance(val, int)):
 								fk_col, _ = cls._fk_targets[key]
 								cleaned[fk_col] = val
 							else:

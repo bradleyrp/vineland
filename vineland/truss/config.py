@@ -188,12 +188,14 @@ def truss_update_sublime_project(schema, project_file):
 	# derive indentation from an existing key in the settings block
 	ref_key = lsp_yaml_settings.keys[0] if lsp_yaml_settings.keys else None
 	if ref_key is not None:
-		entry_indent = (ref_key.wsc_before[0] + '    ' if ref_key.wsc_before 
-			else '\n' + ' ' * 24)
+		entry_indent = ((ref_key.wsc_before[0] +
+			4 * ' ' if ref_key.wsc_before
+			else '\n' + ' ' * 24))
 	else:
 		entry_indent = '\n' + ' ' * 24
-	close_indent = (ref_key.wsc_before[0] if ref_key and ref_key.wsc_before 
-		else ('\n' + ' ' * 20))
+	close_indent = ((ref_key.wsc_before[0]
+		if ref_key and ref_key.wsc_before
+		else ('\n' + ' ' * 20)))
 
 	# build the new array
 	new_tags = schema.yaml_custom_tags

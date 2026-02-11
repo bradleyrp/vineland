@@ -106,7 +106,7 @@ class TrussDB:
 			self._engine.dispose()
 		return False
 
-	def upsert(self, obj, *, parent, field):
+	def upsert(self, obj, *, parent, field):  # noqa: C901
 		"""
 		Insert or update an object using its _unique_fields metadata.
 

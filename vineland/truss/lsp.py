@@ -390,7 +390,8 @@ class LSPState:
 					cols = [c.name for c in table.columns
 						if c.name not in ('id','document_id')]
 					# for join tables, use base names instead of FK column names
-					#   so the template shows e.g. `article:` instead of `article_id:`
+					#   so the template shows e.g. `article:` instead of
+					#     `article_id:`
 					fk_targets = getattr(item, '_fk_targets', {})
 					if fk_targets:
 						fk_col_to_base = {fk_col: base_name
@@ -844,7 +845,7 @@ def workspace_diagnostic_bare(
 					items=diagnostics,),)
 	return types.WorkspaceDiagnosticReport(items=items)
 
-def completions_bare(
+def completions_bare(  # noqa: C901
 	ls: PullDiagnosticServer,
 	params: types.CompletionParams):
 	"""
@@ -863,7 +864,8 @@ def completions_bare(
 	trigger_text = '- !'
 	if current_line.endswith(trigger_text):
 		logger.critical(f'completions: triggered on {repr(trigger_text)}')
-		logger.critical(f'completions: index keys={list(ls.state.index.keys())}')
+		logger.critical(
+			f'completions: index keys={list(ls.state.index.keys())}')
 		# the edit range starts at the "!" the user just typed and extends to
 		#   the current cursor position. as the user continues typing, the
 		#   client stretches the end of this range to cover the additional text
@@ -988,19 +990,16 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 		raise Exception(f'cannot find {path_script}')
 	mod = import_remote(name='schema',path=path_script)
 	Base = mod.Base
+	# finalize the document so join table classes are created and registered
+	#   in __tables__ before we enumerate YAML tags
+	make_truss_document(Base)
 	basename = os.path.basename(path)
 	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
 	project = subl_conf_def
 	# set the YAML tags
 	# all tables are marked as the mapping type
-	# DEV this rolls up all tables, including the e.g. vineland_truss_store
-	#   and not just the ones in the current schema. might want to separate them
-	# DEV no formal connection to vineland.truss.truss.make_truss_document,
-	#   which makes the !document tag, so we simply include it as a tag here
-	import pdb;pdb.set_trace()
-	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = \
-		[f'{v.yaml_tag} mapping' for v in Base.tables.values()] + \
-		['!document mapping']
+	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [
+		f'{v.yaml_tag} mapping' for v in Base.tables.values()]
 	python_fn_rel = os.path.relpath(sys.executable,path)
 	vv_rel = os.path.join(os.path.dirname(python_fn_rel),'vv')
 	project['settings']['LSP']['custom-lsp']['command'] = [

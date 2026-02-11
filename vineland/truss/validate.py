@@ -53,7 +53,7 @@ def make_yaml_validator(base,refresh=False):
 				f'the constructor registry has changed since the cache was '
 				f'first built')
 	# store the table names that were stripped so we can detect staleness
-	yaml_validator._stripped_tags = set(
+	yaml_validator._stripped_tags = set(  # pyright: ignore[reportAttributeAccessIssue]
 		f'!{cls.__tablename__}' for cls in tables.values())
 	base._yaml_validator = yaml_validator
 	return yaml_validator

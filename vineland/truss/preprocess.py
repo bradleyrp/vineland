@@ -66,7 +66,7 @@ def resolve_join_refs(session, Base):
 			instance._pending_refs = {}
 	return errors
 
-def resolve_refs(raw_docs, Base, *, ref_key='t'):
+def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
 	"""
 	Convert raw YAML documents to mature truss-compatible objects.
 

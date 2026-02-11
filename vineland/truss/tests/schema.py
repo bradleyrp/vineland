@@ -1,22 +1,38 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
+"""
+Test for the raw SQLAlchemy schema using @truss_base.
+
+Both test schemas (raw and DSL) register classes into the same global
+__tables__ dict on TrussBaseRaw, so they cannot coexist in the same
+process. This file runs as a standalone script (via __main__ or via
+test_raw_schema which invokes it in a subprocess).
+"""
+
+import logging
 import datetime as dt
 from typing import List
+from io import StringIO
 
 from sqlalchemy import Column
 from sqlalchemy import DateTime
 from sqlalchemy import ForeignKey
 from sqlalchemy import String
 from sqlalchemy import Table
-from sqlalchemy.orm import validates
-
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Mapped
+from sqlalchemy.orm import Session
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
+from sqlalchemy.orm import validates
 
-from vineland import truss_base
+from vineland import truss_base, yaml_str
+from vineland.truss.truss import make_truss_document, get_yaml
 from vineland.truss.tests.settings import yaml_document_example as example_data
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 @truss_base
 class Base:
@@ -131,3 +147,53 @@ class Comment(Base):
 			return dt.datetime.strptime(value,'%Y-%m-%d %H:%M:%S')
 		except Exception:
 			return value
+
+# TEST FUNCTIONS
+
+def test_database_operations():
+	make_truss_document(Base)
+	engine = create_engine('sqlite:///:memory:', echo=False)
+	Base.metadata.create_all(engine)
+	with Session(engine) as session:
+		alice = Author(name="Alice")
+		session.add(alice)
+		tech_tag = Tag(name="Technology")
+		session.add(tech_tag)
+		article = Article(
+			title="SQLAlchemy 2.0",
+			body="An introduction to SQLAlchemy 2.0.",
+			author=alice,
+			tag=[tech_tag],)
+		session.add(article)
+		image = MediaFile(
+			filename="sqlalchemy.png",
+			mime_type="image/png",
+			article=article)
+		session.add(image)
+		comment = Comment(
+			content="Great article!",
+			article=article)
+		session.add(comment)
+		session.commit()
+		result = session.query(Author).first()
+		assert result is not None
+		assert result.name == "Alice"
+		assert len(result.article) == 1
+		assert result.article[0].title == "SQLAlchemy 2.0"
+
+def test_yaml_load():
+	yaml = get_yaml()
+	data = yaml.load(StringIO(example_data).read())
+	text = yaml_str(obj=data, yaml=yaml).strip('\n')
+	assert text, "yaml round-trip produced empty output"
+
+def _run_all():
+	tests = [test_database_operations, test_yaml_load]
+	for fn in tests:
+		logger.info(f"running {fn.__name__}...")
+		fn()
+		logger.info(f"  PASS: {fn.__name__}")
+	logger.info("=== All tests passed ===")
+
+if __name__ == '__main__':
+	_run_all()

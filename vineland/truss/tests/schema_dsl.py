@@ -8,14 +8,18 @@ Defines the same schema as tests/schema.py using the DSL and verifies
 structural equivalence with the hand-written version.
 """
 
+import os
 import logging
+from vineland.truss.lsp import MockLSPServerDocument
+from vineland.truss.validate import CatalogYAML, collect_errors
+from vineland.truss.validate import make_yaml_validator
+import tempfile
 import datetime as dt
 from typing import Annotated
 from io import StringIO
 
 from sqlalchemy import create_engine, inspect as sql_inspect
 from sqlalchemy.orm import Session, validates
-from ruamel.yaml import YAML
 
 from vineland.truss.schema import TrussBase, Unique, MaxLen
 from vineland.truss.truss import make_truss_document, get_yaml
@@ -24,7 +28,8 @@ from vineland.truss.tests.settings import yaml_document_example as example_data
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# -- DSL schema definition using the TrussBase format --
+# SCHEMA
+# DSL schema definition using the TrussBase format
 
 class Base(TrussBase):
 	_table_order = ['author', 'tag', 'article_tag']
@@ -37,11 +42,11 @@ class Article(Base):
 	_natural_key = 'title'
 	title: Annotated[str, MaxLen(200)]
 	body: str
-	created_at: dt.datetime = None
-	author: "Author" = None
-	media_file: list["MediaFile"]
-	comment: list["Comment"]
-	tag: list["Tag"]
+	created_at: dt.datetime | None = None
+	author: "Author"  # pyright: ignore[reportGeneralTypeIssues]
+	media_file: list["MediaFile"]  # pyright: ignore[reportGeneralTypeIssues]
+	comment: list["Comment"]  # pyright: ignore[reportGeneralTypeIssues]
+	tag: list["Tag"]  # pyright: ignore[reportGeneralTypeIssues]
 
 class Tag(Base):
 	name: Annotated[str, Unique, MaxLen(80)]
@@ -49,14 +54,14 @@ class Tag(Base):
 
 class MediaFile(Base):
 	filename: Annotated[str, MaxLen(200)]
-	mime_type: Annotated[str, MaxLen(50)] = None
-	uploaded_at: dt.datetime = None
-	article: "Article" = None
+	mime_type: Annotated[str, MaxLen(50)] | None = None
+	uploaded_at: dt.datetime | None = None
+	article: "Article"  # pyright: ignore[reportGeneralTypeIssues]
 
 class Comment(Base):
 	content: Annotated[str, MaxLen(500)]
-	created_at: dt.datetime = None
-	article: "Article" = None
+	created_at: dt.datetime | None = None
+	article: "Article"  # pyright: ignore[reportGeneralTypeIssues]
 
 	# custom validator to demonstrate method pass-through
 	@validates('content')
@@ -65,27 +70,21 @@ class Comment(Base):
 			raise ValueError('content exceeds 500 characters')
 		return value
 
-# -- example data for YAML round-trip --
+# TEST FUNCTIONS
 
-if __name__ == '__main__':
+def test_tables_registered(dsl_base):
+	tables = dsl_base.__tables__
+	expected = {'author', 'article', 'tag', 'media_file', 'comment'}
+	assert expected <= set(tables.keys()), \
+		f"missing tables: {expected - set(tables.keys())}"
 
-	logger.info("=== Schema DSL Test (TrussBase format) ===")
-
-	# -- verify tables registered --
-	tables = Base.__tables__
-	expected_tables = {'author', 'article', 'tag', 'media_file', 'comment'}
-	logger.info(f"Registered tables: {set(tables.keys())}")
-	assert expected_tables <= set(tables.keys()), \
-		f"Missing tables: {expected_tables - set(tables.keys())}"
-	logger.info("  PASS: all expected tables registered")
-
-	# -- verify join table created from M2M relationship --
-	metadata_tables = set(Base.metadata.tables.keys())
+def test_join_table_created(dsl_base):
+	metadata_tables = set(dsl_base.metadata.tables.keys())
 	assert 'article_tag' in metadata_tables, \
 		f"article_tag not in metadata tables: {metadata_tables}"
-	logger.info("  PASS: article_tag join table created")
 
-	# -- verify columns_required and columns_all --
+def test_columns_required(dsl_base):
+	tables = dsl_base.__tables__
 	expected_required = {
 		'author': {'name'},
 		'article': {'title', 'body'},
@@ -96,27 +95,24 @@ if __name__ == '__main__':
 	for table_name, expected in expected_required.items():
 		cls = tables[table_name]
 		actual = cls._columns_required
-		logger.info(f"  {table_name}._columns_required: {actual}")
 		assert actual == expected, \
-			f"  FAIL: {table_name} required={actual}, expected={expected}"
-	logger.info("  PASS: all _columns_required match")
+			f"{table_name} required={actual}, expected={expected}"
 
-	# -- verify custom validator was preserved --
-	comment_cls = tables['comment']
+def test_custom_validator(dsl_base):
+	comment_cls = dsl_base.__tables__['comment']
 	assert hasattr(comment_cls, 'validate_content'), \
 		"custom validator validate_content was not preserved on Comment"
-	logger.info("  PASS: custom validator preserved")
 
-	# -- verify make_truss_document --
-	# note: must run before sql_inspect, which triggers mapper configuration
-	#   and prevents make_truss_document from adding document FK via setattr
-	logger.info("Creating truss document...")
-	make_truss_document(Base)
-	logger.info("  PASS: make_truss_document(Base) succeeded")
+def test_truss_document(dsl_base):
+	# make_truss_document is called in the dsl_base fixture.
+	#   verify by checking that the author model has a document relationship
+	author_cls = dsl_base.__tables__['author']
+	mapper = sql_inspect(author_cls)
+	assert 'document' in mapper.relationships, \
+		"make_truss_document did not add document relationship to author"
 
-	# -- verify relationships --
-	# note: checked after make_truss_document so document rels are included.
-	#   tables in _table_order get document relationships; others do not
+def test_relationships(dsl_base):
+	tables = dsl_base.__tables__
 	expected_rels = {
 		'author': {'article', 'document'},
 		'article': {'author', 'media_file', 'comment', 'tag'},
@@ -128,106 +124,127 @@ if __name__ == '__main__':
 		cls = tables[table_name]
 		mapper = sql_inspect(cls)
 		actual = set(mapper.relationships.keys())
-		logger.info(f"  {table_name} relationships: {actual}")
 		assert expected <= actual, \
-			f"  FAIL: {table_name} rels={actual}, expected superset of {expected}"
-	logger.info("  PASS: all relationships present")
+			f"{table_name} rels={actual}, expected superset of {expected}"
 
-	# -- verify YAML load --
-	logger.info("Testing YAML load...")
-	# use the truss yaml instance which has constructors registered
-	#   for all table classes including join tables
+def test_yaml_load(dsl_base):
 	yaml_rt = get_yaml()
 	data = yaml_rt.load(StringIO(example_data).read())
 	assert hasattr(data, 'author'), "document missing 'author' attribute"
 	assert len(data.author) == 2, f"expected 2 authors, got {len(data.author)}"
 	assert len(data.article_tag) == 2, \
 		f"expected 2 article_tag items, got {len(data.article_tag)}"
-	logger.info("  PASS: YAML load succeeded")
 
-	# -- verify database operations --
-	logger.info("Testing database operations...")
-	engine = create_engine('sqlite:///:memory:', echo=False)
-	Base.metadata.create_all(engine)
+def test_database_operations(dsl_base, in_memory_engine):
+	engine = in_memory_engine(dsl_base)
+	tables = dsl_base.__tables__
 	with Session(engine) as session:
 		AuthorCls = tables['author']
 		alice = AuthorCls(name="Alice")
 		session.add(alice)
 		session.commit()
 		result = session.query(AuthorCls).first()
+		assert result is not None
 		assert result.name == "Alice"
-	logger.info("  PASS: database operations succeeded")
 
-	# -- verify join table string ref resolution --
-	logger.info("Testing join table string ref resolution...")
-	from vineland.truss.lsp import LSPState, MockLSPServerDocument
-	from vineland.truss.validate import CatalogYAML, collect_errors
-	from vineland.truss.validate import make_yaml_validator
-	import tempfile, os
-	# write example data to a temp file
+def test_join_ref_resolution(dsl_base, in_memory_engine):
+	engine = in_memory_engine(dsl_base)
+	yaml_main = get_yaml()
+	yaml_val = make_yaml_validator(dsl_base)
+	data_raw = yaml_val.load(example_data)
+	data = yaml_main.load(example_data)
 	with tempfile.NamedTemporaryFile(
 		mode='w', suffix='.yaml', delete=False) as fp:
 		fp.write(example_data)
 		temp_fn = fp.name
 	try:
-		# use the yaml instances from get_yaml which have our tags registered
-		yaml_main = get_yaml()
-		yaml_val = make_yaml_validator(Base)
-		data_raw = yaml_val.load(example_data)
-		data = yaml_main.load(example_data)
 		doc = MockLSPServerDocument(temp_fn)
 		catalog = CatalogYAML(raw=data_raw, alt=data, doc=doc)
-		# check no schema validation errors
-		errs = collect_errors(catalog, Base)
+		errs = collect_errors(catalog, dsl_base)
 		assert not errs, f"unexpected schema errors: {errs}"
-		logger.info("  PASS: no schema errors with string ref keys")
-		# test database insertion with string ref resolution
-		from sqlalchemy import event
-		from sqlite3 import Connection as SQLite3Connection
-		engine2 = create_engine('sqlite:///:memory:', echo=False)
-		@event.listens_for(engine2, "connect")
-		def _set_fk_pragma(dbapi_connection, _connection_record):
-			if isinstance(dbapi_connection, SQLite3Connection):
-				cursor = dbapi_connection.cursor()
-				cursor.execute("PRAGMA foreign_keys=ON;")
-				cursor.close()
-		Base.metadata.create_all(engine2)
 		from vineland.truss.lsp import bulk_insert_isolated
 		from vineland.truss.preprocess import resolve_join_refs
 		from vineland.truss.truss import YAMLAlchemy
 		heap_items = [(path, item) for path, item in catalog.nodes.items()
 			if isinstance(item, YAMLAlchemy)]
 		heap_alt = [item for path, item in heap_items
-			if len(path) == 2 and item.__tablename__ != 'document']
+			if len(path) == 2 and
+			item.__tablename__ != 'document']
 		heap_regular = [item for item in heap_alt
 			if not getattr(type(item), '_is_join_table', False)]
 		heap_join = [item for item in heap_alt
 			if getattr(type(item), '_is_join_table', False)]
 		assert len(heap_join) == 2, \
 			f"expected 2 join table items, got {len(heap_join)}"
-		with Session(engine2, expire_on_commit=False).no_autoflush as session:
+		with Session(engine, expire_on_commit=False).no_autoflush as session:
 			added, failed = bulk_insert_isolated(
 				session=session, objs=heap_regular)
 			assert not failed, f"unexpected insert failures: {failed}"
-			ref_errors = resolve_join_refs(session, Base)
+			ref_errors = resolve_join_refs(session, dsl_base)
 			assert not ref_errors, \
 				f"unexpected ref resolution errors: {ref_errors}"
 			added_j, failed_j = bulk_insert_isolated(
 				session=session, objs=heap_join)
 			assert not failed_j, \
 				f"unexpected join insert failures: {failed_j}"
-			# verify the article_tag rows have resolved IDs
-			ArticleTagCls = Base.__tables__['article_tag']
+			ArticleTagCls = dsl_base.__tables__['article_tag']
 			rows = session.query(ArticleTagCls).all()
-			assert len(rows) == 2, f"expected 2 article_tag rows, got {len(rows)}"
+			assert len(rows) == 2, \
+				f"expected 2 article_tag rows, got {len(rows)}"
 			for row in rows:
 				assert row.article_id is not None, \
 					"article_id should be resolved"
 				assert row.tag_id is not None, \
 					"tag_id should be resolved"
-			logger.info(f"  resolved {len(rows)} article_tag rows")
-		logger.info("  PASS: join table string ref resolution succeeded")
 	finally:
 		os.unlink(temp_fn)
 
+if __name__ == '__main__':
+	# trigger lazy finalization before make_truss_document so the DSL
+	#   wrapper resolves to a real SQLAlchemy DeclarativeBase
+	Base.__tables__  # noqa: B018
+	make_truss_document(Base)
+
+	class _Fixtures:
+		"""minimal stand-in for pytest fixtures when running standalone."""
+		pass
+
+	fx = _Fixtures()
+	fx.base = Base
+
+	def _engine_factory(base):
+		from sqlite3 import Connection as SQLite3Connection
+		from sqlalchemy import event
+		eng = create_engine('sqlite:///:memory:', echo=False)
+		@event.listens_for(eng, 'connect')
+		def _set_fk_pragma(dbapi_connection, _connection_record):
+			if isinstance(dbapi_connection, SQLite3Connection):
+				cursor = dbapi_connection.cursor()
+				cursor.execute('PRAGMA foreign_keys=ON;')
+				cursor.close()
+		base.metadata.create_all(eng)
+		return eng
+
+	tests = [
+		test_tables_registered,
+		test_join_table_created,
+		test_columns_required,
+		test_custom_validator,
+		test_truss_document,
+		test_relationships,
+		test_yaml_load,
+		test_database_operations,
+		test_join_ref_resolution,
+	]
+	import inspect
+	for fn in tests:
+		params = inspect.signature(fn).parameters
+		args = []
+		if 'dsl_base' in params:
+			args.append(Base)
+		if 'in_memory_engine' in params:
+			args.append(_engine_factory)
+		logger.info(f"running {fn.__name__}...")
+		fn(*args)
+		logger.info(f"  PASS: {fn.__name__}")
 	logger.info("=== All tests passed ===")
