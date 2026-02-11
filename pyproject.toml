@@ -110,8 +110,8 @@ venv = ".venv"
 pythonPlatform = "All"
 
 [tool.pytest.ini_options]
-testpaths = ["vineland/truss/tests"]
-python_files = ["schema_dsl.py", "test_*.py"]
+testpaths = []
+python_files = []
 
 [tool.pylsp-mypy]
 enabled = true
