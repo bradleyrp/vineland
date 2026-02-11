@@ -13,7 +13,7 @@ import subprocess
 
 def test_raw_schema():
 	result = subprocess.run(
-		[sys.executable, '-m', 'vineland.truss.tests.schema'],
+		[sys.executable, '-m', 'vineland.truss.tests.test_schema'],
 		capture_output=True, text=True)
 	assert result.returncode == 0, \
 		f"raw schema tests failed:\n{result.stderr}\n{result.stdout}"

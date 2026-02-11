@@ -193,7 +193,8 @@ class Schema:
 	@property
 	def tags(self):
 		"""return the yaml tags implied by registered tables and custom tags."""
-		tags = [f'!{_snake_case(bp.__name__)}' for bp in self._blueprints]
+		tags = [f'!{bp.__dict__.get("__tablename__", _snake_case(bp.__name__))}'
+			for bp in self._blueprints]
 		tags.extend(tag for tag, _ in self._custom_tags)
 		return tags
 
@@ -202,7 +203,9 @@ class Schema:
 		"""return tags formatted for the LSP-yaml customTags setting.
 		  schema-derived tags use the mapping type. custom tags carry
 		  their own type."""
-		tags = [f'!{_snake_case(bp.__name__)} mapping'
+		tags = [
+			f'!{bp.__dict__.get("__tablename__", _snake_case(bp.__name__))}'
+			f' mapping'
 			for bp in self._blueprints]
 		tags.extend(f'{tag} {yaml_type}'
 			for tag, yaml_type in self._custom_tags)
@@ -248,7 +251,8 @@ class Schema:
 		# phase 2: Classify annotations for each blueprint
 		blueprints_info = {}
 		for bp in self._blueprints:
-			table_name = _snake_case(bp.__name__)
+			table_name = bp.__dict__.get(
+				'__tablename__', _snake_case(bp.__name__))
 			# get annotations from the class dict directly to preserve
 			# forward references as strings
 			annotations = (bp.__annotations__.copy()
@@ -559,7 +563,7 @@ class Schema:
 			#   methods, and overrides for auto-generated attributes like
 			#   serialize_rules
 			for attr_name, val in bp.__dict__.items():
-				if attr_name.startswith('__'):
+				if attr_name.startswith('__') and attr_name != '__tablename__':
 					continue
 				if attr_name in getattr(bp, '__annotations__', {}):
 					continue
@@ -720,7 +724,7 @@ class _TrussBaseMeta(type):
 			# eagerly register a placeholder yaml constructor for this
 			#   tag so that yaml.load() triggers finalization on demand
 			#   without requiring an explicit call to base()
-			tag = f'!{_snake_case(name)}'
+			tag = f'!{namespace.get("__tablename__", _snake_case(name))}'
 			_root_ref = root
 			_name_ref = original_name
 			def _placeholder_constructor(constructor, node,
@@ -776,6 +780,22 @@ def truss_load(filename,base,use_lock=False):
 	yaml_validator = make_yaml_validator(base)
 	with opener(filename) as fp:
 		text = fp.read()
+	data = yaml.load(text)
+	data_raw = yaml_validator.load(text)
+	catalog = CatalogYAML(raw=data_raw,alt=data)
+	errors = collect_errors(catalog,base)
+	if errors:
+		raise ValueError(format_errors(errors))
+	return data
+
+def truss_loads(text,base):
+	"""
+	Supervised loading of truss objects from a YAML string. Validates the
+	document against the schema and raises with a formatted error message
+	when there are missing or invalid keys.
+	"""
+	yaml = get_yaml()
+	yaml_validator = make_yaml_validator(base)
 	data = yaml.load(text)
 	data_raw = yaml_validator.load(text)
 	catalog = CatalogYAML(raw=data_raw,alt=data)

@@ -26,6 +26,9 @@ from .truss import YAMLAlchemy
 from .truss import Schema
 from .truss import Unique
 from .truss import MaxLen
+from .truss.schema import Annotated
+from .truss.schema import truss_load
+from .truss.schema import truss_loads
 
 __all__ = [
 	# features: interact
@@ -50,6 +53,9 @@ __all__ = [
 	'Schema',
 	'Unique',
 	'MaxLen',
+	'Annotated',
+	'truss_load',
+	'truss_loads',
 ]
 
 import logging
