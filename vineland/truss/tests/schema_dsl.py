@@ -210,7 +210,7 @@ if __name__ == '__main__':
 		pass
 
 	fx = _Fixtures()
-	fx.base = Base
+	fx.base = Base  # pyright: ignore[reportAttributeAccessIssue]
 
 	def _engine_factory(base):
 		from sqlite3 import Connection as SQLite3Connection

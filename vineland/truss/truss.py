@@ -19,7 +19,6 @@ from ruamel.yaml import YAML
 from sqlalchemy import create_engine
 from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
-from sqlalchemy import Table
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
@@ -334,13 +333,13 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 	#   the DeclarativeBase if you send a key
 	__rows__: Any = defaultdict(list)
 	# we store tables directly instead of using the weakref method
-	__tables__ = {}
+	__tables__ = {}  # type: ignore[var-annotated]
 
 	def __init_subclass__(cls: Any, **kwargs):
 		"""
 		Link a SQLAlchemy Table with YAML.
 		"""
-		global yaml
+		global yaml  # noqa F824
 		super().__init_subclass__(**kwargs)
 		logger.info(
 			f"{cls.__name__} subclassed from {cls.__base__.__name__}")
@@ -440,7 +439,7 @@ def truss_base(cls):
 	"""
 	Merge SQLAlchemy and YAML.
 	"""
-	global yaml
+	global yaml  # noqa F824
 	if DeclarativeBase in cls.__mro__:
 		# preemptively avoiding unnecessary invocations of DeclarativeBase
 		raise Exception('when using @truss_base, there is no need to derive '
@@ -551,7 +550,7 @@ def make_truss_document(Base):  # noqa: C901
 		cls._columns_required = set()
 		# attach a custom from_yaml that handles string references by
 		#   storing them as pending refs for later resolution
-		def _make_join_from_yaml(join_cls):
+		def _make_join_from_yaml(_join_cls):
 			@classmethod
 			def from_yaml(cls, constructor, node):
 				data = {}

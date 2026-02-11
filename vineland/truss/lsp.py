@@ -6,27 +6,22 @@ import os
 import re
 import sys
 import json
-import copy
 import shutil
 import logging
 import warnings
 import importlib
 import importlib.util
 from typing import Any
-from ruamel.yaml import YAML
 from pathlib import Path
 from pygls.lsp.server import LanguageServer
 from lsprotocol import types
 from sqlalchemy import create_engine
-from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SAWarning
 from pygls.workspace import TextDocument
 from vineland.truss.truss import YAMLAlchemy
-from vineland.truss.truss import use_yaml_null_explicit
 from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
-from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
 from vineland.truss.validate import CatalogYAML
 from vineland.truss.validate import collect_errors
 from vineland.truss.settings import subl_conf_def
@@ -309,7 +304,7 @@ def _collect_entry_lines(data, out, parent_key=None):
 			if isinstance(v, list):
 				for entry in v:
 					if isinstance(entry, dict) and hasattr(entry, 'lc'):
-						out.append((entry.lc.line, k))
+						out.append((entry.lc.line, k))  # pyright: ignore[reportAttributeAccessIssue]
 					_collect_entry_lines(entry, out, k)
 			else:
 				_collect_entry_lines(v, out, k)
@@ -875,7 +870,7 @@ def completions_bare(  # noqa: C901
 		items = []
 		for key,entry in ls.state.index.items():
 			if key == 'document':
-				logger.critical(f'completions: skipping document table')
+				logger.critical('completions: skipping document table')
 				continue
 			template = entry.get('template')
 			if template is None:

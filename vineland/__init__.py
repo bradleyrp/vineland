@@ -38,7 +38,7 @@ __all__ = [
 	'delveset',
 	'classprop',
 	'import_remote',
-	'yaml_str'
+	'yaml_str',
 	# features: datastore
 	'NamedTemporaryFile',
 	'datastore',

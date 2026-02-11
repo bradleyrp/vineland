@@ -99,7 +99,7 @@ class TrussDB:
 		self._session.commit()
 		return self
 
-	def __exit__(self, exc_type, exc_val, exc_tb):
+	def __exit__(self, exc_type, _exc_val, exc_tb):
 		if self._session is not None:
 			self._session.close()
 		if self._engine is not None:
@@ -119,13 +119,13 @@ class TrussDB:
 		if not unique_fields:
 			# no unique fields defined, just append
 			getattr(parent, field).append(obj)
-			self._session.commit()
+			self._session.commit()  # pyright: ignore[reportOptionalMemberAccess]
 			return
 
 		# build filter from unique field values on the incoming object
 		filter_kwargs = {f: getattr(obj, f) for f in unique_fields}
 		existing = (self._session
-			.query(cls)
+			.query(cls)  # pyright: ignore[reportOptionalMemberAccess]
 			.filter_by(**filter_kwargs)
 			.first())
 
@@ -145,9 +145,9 @@ class TrussDB:
 			getattr(parent, field).append(obj)
 
 		try:
-			self._session.commit()
+			self._session.commit()  # pyright: ignore[reportOptionalMemberAccess]
 		except sqlalchemy_exc.IntegrityError as e:
-			self._session.rollback()
+			self._session.rollback()  # pyright: ignore[reportOptionalMemberAccess]
 			source = self._config_fn or 'unknown'
 			# infer which column caused the conflict from the sqlite
 			#   error message, which has the form:
@@ -166,7 +166,7 @@ class TrussDB:
 					if new_val is None:
 						continue
 					match = (self._session
-						.query(cls)
+						.query(cls)  # pyright: ignore[reportOptionalMemberAccess]
 						.filter_by(**{col_name: new_val})
 						.first())
 					if match is None:

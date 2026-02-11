@@ -12,7 +12,6 @@ Converts raw (human-authored) YAML into mature truss-compatible documents:
 
 import json
 from io import StringIO
-from collections import defaultdict
 
 from vineland.truss.truss import get_yaml
 
@@ -82,7 +81,6 @@ def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
 	Returns:
 		list of mature objects with resolved references
 	"""
-	tables = Base.__tables__
 
 	# first pass: index objects by ref key
 	index = {}

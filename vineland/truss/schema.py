@@ -598,7 +598,7 @@ class Schema:
 		for owner_class, owner_field, child_class in auto_fk:
 			clsOwner = created_classes[owner_class]
 			clsChild = created_classes[child_class]
-			child_table = class_to_table[child_class]
+			child_table = class_to_table[child_class]  # noqa: F841
 			owner_table = class_to_table[owner_class]
 			# auto-generate FK on child
 			fk_col_name = f'{_snake_case(owner_class)}_id'
@@ -709,7 +709,7 @@ class _TrussBaseMeta(type):
 				return
 			root._schema.table(cls)
 			original_name = name
-			def _auto_new(inner_cls, *args, **kwargs):
+			def _auto_new(_inner_cls, *args, **kwargs):
 				root._finalize()
 				model = root._schema._model_map.get(original_name)
 				if model is not None:

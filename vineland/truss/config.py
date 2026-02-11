@@ -186,7 +186,7 @@ def truss_update_sublime_project(schema, project_file):
 	_, lsp_yaml_settings = find_value(lsp_yaml, 'settings')
 
 	# derive indentation from an existing key in the settings block
-	ref_key = lsp_yaml_settings.keys[0] if lsp_yaml_settings.keys else None
+	ref_key = lsp_yaml_settings.keys[0] if lsp_yaml_settings.keys else None  # pyright: ignore[reportOptionalMemberAccess]
 	if ref_key is not None:
 		entry_indent = ((ref_key.wsc_before[0] +
 			4 * ' ' if ref_key.wsc_before
@@ -212,15 +212,15 @@ def truss_update_sublime_project(schema, project_file):
 	ct_idx, _ = find_value(lsp_yaml_settings, 'yaml.customTags')
 	if ct_idx is not None:
 		# replace the existing array
-		lsp_yaml_settings.values[ct_idx] = new_array
+		lsp_yaml_settings.values[ct_idx] = new_array  # pyright: ignore[reportOptionalMemberAccess]
 	else:
 		# insert a new key after the last yaml.* sibling
 		key = DoubleQuotedString(
 			characters='yaml.customTags',
 			raw_value='"yaml.customTags"')
 		key.wsc_before = [close_indent]
-		lsp_yaml_settings.keys.append(key)
-		lsp_yaml_settings.values.append(new_array)
+		lsp_yaml_settings.keys.append(key)  # pyright: ignore[reportOptionalMemberAccess]
+		lsp_yaml_settings.values.append(new_array)  # pyright: ignore[reportOptionalMemberAccess]
 
 	result = json5_dumps(model, dumper=ModelDumper())
 	project_path.write_text(result)
