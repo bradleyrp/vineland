@@ -164,10 +164,10 @@ ${SHORTNAME}.sublime-project:
 # note that ruff is the primary linter in Sublime Text, retained for reference
 .PHONY: lint
 lint:
-	flake8 vineland/ --max-complexity 15
-	vulture vineland/ --min-confidence 80
-	pylint vineland/ --disable=all --enable=duplicate-code 
-	ruff check vineland
+	flake8 ${NAME}/ --max-complexity 15
+	vulture ${NAME}/ --min-confidence 80
+	pylint ${NAME}/ --disable=all --enable=duplicate-code 
+	ruff check ${NAME}
 
 ### FEATURE: failsafe backup
 
