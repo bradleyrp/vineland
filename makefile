@@ -161,6 +161,8 @@ ${SHORTNAME}.sublime-project:
 	exit 1
 
 ### FEATURE: bloat lint and type checks
+
+# note that ruff is the primary linter in Sublime Text, retained for reference
 .PHONY: lint
 lint:
 	flake8 vineland/ --max-complexity 15
