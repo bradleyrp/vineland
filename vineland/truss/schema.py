@@ -39,6 +39,7 @@ from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
 from sqlalchemy import String
 from sqlalchemy import Table
+from sqlalchemy import event
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
@@ -51,7 +52,12 @@ from vineland.truss.truss import truss_base
 from vineland.truss.validate import (
 	CatalogYAML, make_yaml_validator, collect_errors, format_errors)
 
-# -- marker types for column constraints --
+import logging
+logging.basicConfig()
+logger = logging.getLogger(__name__)
+logger_ser = logging.getLogger('serializer')
+
+# marker types for column constraints
 
 class _UniqueMeta(type):
 	"""Metaclass so Unique can be used as a bare sentinel in Annotated."""
@@ -75,7 +81,7 @@ class RefList:
 	def __init__(self, key_field: str):
 		self.key_field = key_field  # e.g. "t" for Task.t
 
-# -- type mapping --
+# type mapping
 
 _TYPE_MAP = {
 	str: String,
@@ -241,22 +247,43 @@ class Schema:
 		"""
 		Generate all SQLAlchemy models and return a truss-compatible Base.
 		"""
-		# phase 1: Create Base via truss_base
+		# phase 1: create Base via truss_base
 		base_attrs = {}
 		if self._table_order:
 			base_attrs['_table_order'] = self._table_order
 		BaseDef = type('Base', (), base_attrs)
 		Base = truss_base(BaseDef)
 
-		# phase 2: Classify annotations for each blueprint
+		# phase 2: classify annotations for each blueprint
 		blueprints_info = {}
+		# throughout this code we implement single-table inheritance (STI)
+		# detect which blueprints are STI parents (have children)
+		_sti_children = set()
 		for bp in self._blueprints:
+			parent = getattr(bp, '_parent_blueprint', None)
+			if parent is not None:
+				_sti_children.add(bp.__name__)
+		_sti_parents = set(
+			getattr(bp, '_parent_blueprint').__name__
+			for bp in self._blueprints
+			if getattr(bp, '_parent_blueprint', None) is not None)
+		for bp in self._blueprints:
+			parent_bp = getattr(bp, '_parent_blueprint', None)
 			table_name = bp.__dict__.get(
 				'__tablename__', _snake_case(bp.__name__))
-			# get annotations from the class dict directly to preserve
-			# forward references as strings
-			annotations = (bp.__annotations__.copy()
+			# use bp.__annotations__ to trigger PEP 649 lazy evaluation on
+			#   Python 3.14+, then filter out inherited annotations for STI
+			#   children so they do not duplicate parent columns
+			all_annotations = (bp.__annotations__.copy()
 				if hasattr(bp, '__annotations__') else {})
+			if parent_bp is not None:
+				parent_keys = set(
+					parent_bp.__annotations__.keys()
+					if hasattr(parent_bp, '__annotations__') else [])
+				annotations = {k: v for k, v in all_annotations.items()
+					if k not in parent_keys}
+			else:
+				annotations = all_annotations
 			defaults = {}
 			for key in annotations:
 				if hasattr(bp, key):
@@ -281,6 +308,9 @@ class Schema:
 			blueprints_info[bp.__name__] = dict(
 				cls=bp,
 				table_name=table_name,
+				parent_blueprint=parent_bp,
+				is_sti_parent=bp.__name__ in _sti_parents,
+				is_sti_child=bp.__name__ in _sti_children,
 				columns=columns,
 				rel_lists=rel_lists,
 				rel_singles=rel_singles,
@@ -289,17 +319,24 @@ class Schema:
 		# phase 3: match relationship pairs
 		# build a lookup: class_name -> blueprint_info
 		by_class = blueprints_info
-		# Build reverse lookup: class_name -> table_name
-		class_to_table = {name: info['table_name']
+		# build reverse lookup: class_name -> table_name
+		#   for STI children, use the parent's table name since they share
+		#   the parent's table for FK references
+		def _resolve_table(info):
+			if info['is_sti_child'] and info['parent_blueprint'] is not None:
+				parent_name = info['parent_blueprint'].__name__
+				return by_class[parent_name]['table_name']
+			return info['table_name']
+		class_to_table = {name: _resolve_table(info)
 			for name, info in by_class.items()}
 
 		# track relationships we have processed
-		# (owner_class, owner_field, child_class, child_field)
+		#   (owner_class, owner_field, child_class, child_field)
 		one_to_many = []
 		# (classA, fieldA, classB, fieldB)
 		many_to_many = []
 		# auto fk: list ref with no back-reference on the other side
-		# (owner_class, owner_field, child_class)
+		#   (owner_class, owner_field, child_class)
 		auto_fk = []
 
 		processed_pairs = set()
@@ -371,7 +408,28 @@ class Schema:
 				Column(f"{tB}_id", ForeignKey(f"{tB}.id"), primary_key=True),
 			)
 
-		# phase 5: Build attrs and create classes
+		# phase 4b: for STI parents, merge children's columns into the parent
+		#   because single-table inheritance puts all columns on one table.
+		#   child columns are forced nullable since not every row has them.
+		for class_name, info in by_class.items():
+			if not info['is_sti_parent']:
+				continue
+			for child_bp in self._blueprints:
+				child_info = by_class.get(child_bp.__name__)
+				if child_info is None:
+					continue
+				if not child_info['is_sti_child']:
+					continue
+				parent = child_info.get('parent_blueprint')
+				if parent is None or parent.__name__ != class_name:
+					continue
+				for col_name, (base_type, markers, has_default, dv) \
+					in child_info['columns'].items():
+					# force nullable and add to parent
+					info['columns'][col_name] = (
+						base_type, markers, True, None)
+
+		# phase 5: build attrs and create classes
 		# collect rel_single fields that are back-references of one-to-many
 		#   pairs so we can exclude them from serialization while keeping
 		#   standalone many-to-one fields visible
@@ -381,27 +439,67 @@ class Schema:
 
 		created_classes = {}
 
-		for bp in self._blueprints:
+		# topological sort: process STI parents before their children
+		def _bp_depth(bp):
+			depth = 0
+			p = getattr(bp, '_parent_blueprint', None)
+			while p is not None:
+				depth += 1
+				p = getattr(p, '_parent_blueprint', None)
+			return depth
+		blueprints_ordered = sorted(self._blueprints, key=_bp_depth)
+
+		for bp in blueprints_ordered:
 			class_name = bp.__name__
 			info = by_class[class_name]
 			table_name = info['table_name']
+			is_sti_child = info['is_sti_child']
+			is_sti_parent = info['is_sti_parent']
 
 			attrs: dict[str, Any] = {
-				'__tablename__': table_name,
 				'__annotations__': {},
 			}
 
-			# primary key
-			attrs['id'] = mapped_column(primary_key=True, autoincrement=True)
-			attrs['__annotations__']['id'] = Mapped[int]
+			# STI children share the parent's table
+			if is_sti_child:
+				attrs['__tablename__'] = None
+			else:
+				attrs['__tablename__'] = table_name
 
-			# columns
+			# STI parents get a discriminator column
+			if is_sti_parent:
+				attrs['type'] = mapped_column(String(50))
+				attrs['__annotations__']['type'] = Mapped[str]
+				attrs['__mapper_args__'] = {
+					'polymorphic_on': 'type',
+					'polymorphic_identity': table_name,
+				}
+				# abstract parents should not appear in serialized output
+				#   with the discriminator column
+				attrs['_abstract'] = True
+
+			# STI children get a polymorphic identity
+			if is_sti_child:
+				identity = bp.__dict__.get(
+					'__tablename__', _snake_case(bp.__name__))
+				attrs['__mapper_args__'] = {
+					'polymorphic_identity': identity,
+				}
+
+			# primary key (only for non-STI children)
+			if not is_sti_child:
+				attrs['id'] = mapped_column(
+					primary_key=True, autoincrement=True)
+				attrs['__annotations__']['id'] = Mapped[int]
+
+			# columns, STI children skip this because their columns were
+			#   merged into the parent's table in phase 4b
+			columns_to_add = {} if is_sti_child else info['columns']
 			for col_name, (base_type, markers, has_default, default_val) \
-				in info['columns'].items():
+				in columns_to_add.items():
 				col_kwargs: dict[str, Any] = {}
 				col_args = []
 
-				# determine nullable
 				nullable = has_default and default_val is None
 				col_kwargs['nullable'] = nullable
 
@@ -465,7 +563,7 @@ class Schema:
 				attrs['__annotations__'][fk_col_name] = Mapped[int]
 
 			# serialize_rules
-			serialize_rules = ['-id']
+			serialize_rules = ['-id', '-type']
 
 			# FK fields (many-to-one): exclude only back-references that are
 			#   the child side of a matched one-to-many pair. standalone
@@ -488,7 +586,7 @@ class Schema:
 			# list[str] ref metadata (for pre-processor)
 			ref_list_fields = {}
 			for col_name, (base_type, markers, has_default, default_val) \
-				in info['columns'].items():
+				in columns_to_add.items():
 				for marker in markers:
 					if isinstance(marker, RefList):
 						ref_list_fields[col_name] = marker.key_field
@@ -498,7 +596,7 @@ class Schema:
 			# unique field names (for query-first upsert)
 			unique_fields = []
 			for col_name, (base_type, markers, has_default, default_val) \
-				in info['columns'].items():
+				in columns_to_add.items():
 				for marker in markers:
 					if marker is Unique or (isinstance(marker, type) and
 						issubclass(marker, Unique)):
@@ -508,7 +606,7 @@ class Schema:
 
 			# JSON validators for list[str] fields (phase 6a)
 			for col_name, (base_type, markers, has_default, default_val) \
-				in info['columns'].items():
+				in columns_to_add.items():
 				is_list_str = (get_origin(base_type) is list and
 					get_args(base_type) and
 					get_args(base_type)[0] is str)
@@ -530,7 +628,7 @@ class Schema:
 
 			# datetime validators (phase 6)
 			for col_name, (base_type, markers, has_default, default_val) \
-				in info['columns'].items():
+				in columns_to_add.items():
 				if base_type == dt.datetime:
 					# create validator function
 					def _make_validator(name):
@@ -562,23 +660,70 @@ class Schema:
 			#   blueprint. this preserves @validates decorators, custom
 			#   methods, and overrides for auto-generated attributes like
 			#   serialize_rules
-			for attr_name, val in bp.__dict__.items():
-				if attr_name.startswith('__') and attr_name != '__tablename__':
+			for attr_name, val in list(bp.__dict__.items()):
+				if attr_name.startswith('__') and attr_name not in (
+						'__tablename__', '__init__'):
 					continue
 				if attr_name in getattr(bp, '__annotations__', {}):
 					continue
 				attrs[attr_name] = val
 
-			# create the class via type()
-			new_cls = type(class_name, (Base,), attrs)
+			# pull user-defined __init__ out of attrs before type() so
+			#   SQLAlchemy's metaclass doesn't wrap it. we will fix the
+			#   __class__ closure cell and set it after class creation.
+			_user_init = attrs.pop('__init__', None)
+
+			# create the class via type() — STI children inherit from the
+			#   parent model rather than the base
+			if is_sti_child:
+				parent_bp = info['parent_blueprint']
+				parent_model = created_classes[parent_bp.__name__]
+				new_cls = type(class_name, (parent_model,), attrs)
+			else:
+				new_cls = type(class_name, (Base,), attrs)
 			created_classes[class_name] = new_cls
 			self._model_map[class_name] = new_cls
 
+			# restore user-defined __init__ with fixed __class__ cell
+			#   so that zero-arg super() resolves to the generated model
+			if _user_init is not None:
+				import types
+				freevars = _user_init.__code__.co_freevars
+				print(f'DEBUG __init__ fix {class_name}: '
+					f'freevars={freevars} '
+					f'has_closure={_user_init.__closure__ is not None} '
+					f'closure_len={len(_user_init.__closure__) if _user_init.__closure__ else 0}')
+				if '__class__' in freevars and _user_init.__closure__:
+					idx = freevars.index('__class__')
+					new_cells = list(_user_init.__closure__)
+					new_cells[idx] = types.CellType(new_cls)
+					fixed_init = types.FunctionType(
+						_user_init.__code__,
+						_user_init.__globals__,
+						_user_init.__name__,
+						_user_init.__defaults__,
+						tuple(new_cells))
+					new_cls.__init__ = fixed_init
+					cell_val = fixed_init.__closure__[idx].cell_contents
+					print(f'DEBUG __class__ cell set to: {cell_val} '
+						f'(is new_cls={cell_val is new_cls})')
+				else:
+					new_cls.__init__ = _user_init
+
 			# rebind the original blueprint name in its defining module
-			#   so the decorated class becomes the SQLAlchemy model
+			#   so the decorated class becomes the SQLAlchemy model.
+			#   when scripts run via exec() (e.g. vv interact), the
+			#   namespace is a plain dict, not a real module, so we
+			#   also update the blueprint's globals dict directly.
 			module = sys.modules.get(bp.__module__)
 			if module is not None:
 				setattr(module, class_name, new_cls)
+			# update the exec namespace via any method's __globals__
+			for _v in bp.__dict__.values():
+				if callable(_v) and hasattr(_v, '__globals__'):
+					if _v.__globals__.get(class_name) is bp:
+						_v.__globals__[class_name] = new_cls
+					break
 
 		# now add relationships (after all classes exist for forward refs)
 		for classA, fieldA, classB, fieldB in one_to_many:
@@ -677,7 +822,29 @@ class Schema:
 				cls.__annotations__[field_name] = Mapped[
 					typing.ForwardRef(ref_name)]
 
-		# phase 7: return Base
+		# phase 7: wire up @validates on STI children
+		#   SQLAlchemy's mapper discovers validators on STI children but
+		#   does not connect the event listeners for inherited columns.
+		#   we manually connect them here using the event API.
+		from sqlalchemy import inspect as sa_inspect
+		for class_name, info in by_class.items():
+			if not info['is_sti_child']:
+				continue
+			cls = created_classes[class_name]
+			mapper = sa_inspect(cls)
+			for attr_name, (fn, opts) in mapper.validators.items():
+				def _make_set_handler(_fn, _attr):
+					def _handler(target, value, oldvalue, initiator):
+						return _fn(target, _attr, value)
+					return _handler
+				event.listen(
+					getattr(cls, attr_name),
+					'set',
+					_make_set_handler(fn, attr_name),
+					retval=True,
+					propagate=False)
+
+		# phase 8: return Base
 		return Base
 
 @dataclass_transform()
@@ -703,14 +870,22 @@ class _TrussBaseMeta(type):
 		else:
 			# table subclass — find the root, register as a blueprint,
 			#   and install a __new__ that auto-finalizes on first
-			#   instantiation
+			#   instantiation. walk the MRO to find the schema root
+			#   (the class with _schema in its own __dict__)
 			root = None
-			for b in bases:
-				if hasattr(b, '_schema'):
+			for b in cls.__mro__[1:]:
+				if '_schema' in b.__dict__:
 					root = b
 					break
 			if root is None:
 				return
+			# detect parent blueprint for single-table inheritance
+			parent_blueprint = None
+			for b in bases:
+				if b.__name__ in root._schema._blueprint_map:
+					parent_blueprint = b
+					break
+			cls._parent_blueprint = parent_blueprint
 			root._schema.table(cls)
 			original_name = name
 			def _auto_new(_inner_cls, *args, **kwargs):
@@ -768,6 +943,29 @@ class TrussBase(metaclass=_TrussBaseMeta):
 			article: list["Article"]
 	"""
 	pass
+
+def inspect_models(base):
+	"""
+	Print a summary of the SQLAlchemy models generated from a truss schema.
+	Shows table names, columns, and relationships for each model.
+	"""
+	from sqlalchemy import inspect as sa_inspect
+	# trigger lazy finalization if needed
+	if hasattr(base, '_finalize'):
+		base._finalize()
+	for tname, cls in base.__tables__.items():
+		try:
+			mapper = sa_inspect(cls)
+			cols = [c.key for c in mapper.columns]
+			rels = list(mapper.relationships.keys())
+			poly = ''
+			mapper_args = getattr(cls, '__mapper_args__', {})
+			if 'polymorphic_identity' in mapper_args:
+				poly = f' poly={mapper_args["polymorphic_identity"]}'
+			print(f'{cls.__name__} (table={tname}{poly}):'
+				f' cols={cols} rels={rels}')
+		except Exception as e:
+			print(f'{cls.__name__} (table={tname}): INSPECT FAILED: {e}')
 
 def truss_load(filename,base,use_lock=False):
 	"""

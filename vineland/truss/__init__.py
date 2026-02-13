@@ -7,6 +7,7 @@ from .schema import Unique
 from .schema import MaxLen
 from .schema import RefList
 from .schema import TrussBase
+from .schema import inspect_models
 from .db import TrussDB
 from .preprocess import resolve_refs
 from .preprocess import expand_plain_lists
@@ -22,6 +23,7 @@ __all__ = [
 	'MaxLen',
 	'RefList',
 	'TrussBase',
+	'inspect_models',
 	'TrussDB',
 	'resolve_refs',
 	'expand_plain_lists',

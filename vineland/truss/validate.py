@@ -146,6 +146,37 @@ class CatalogYAML:
 		lc = self.annotate['docpos'][path]
 		return lc.data[key]
 
+def _find_nested_placeholders(item, path, visited=None):
+	"""
+	Recursively find YAMLAlchemyPlaceHolder objects nested inside
+	successfully-constructed YAMLAlchemy instances via relationships.
+	"""
+	if visited is None:
+		visited = set()
+	obj_id = id(item)
+	if obj_id in visited:
+		return
+	visited.add(obj_id)
+	if isinstance(item, YAMLAlchemy):
+		mapper = inspect(type(item))
+		for rel_name in mapper.relationships.keys():
+			val = getattr(item, rel_name, None)
+			if val is None:
+				continue
+			if isinstance(val, YAMLAlchemyPlaceHolder):
+				yield path + (rel_name,), val
+			elif isinstance(val, YAMLAlchemy):
+				yield from _find_nested_placeholders(
+					val, path + (rel_name,), visited)
+			elif isinstance(val, (list, tuple)):
+				for i, child in enumerate(val):
+					child_path = path + (rel_name, i)
+					if isinstance(child, YAMLAlchemyPlaceHolder):
+						yield child_path, child
+					elif isinstance(child, YAMLAlchemy):
+						yield from _find_nested_placeholders(
+							child, child_path, visited)
+
 def collect_errors(catalog,base):
 	"""
 	Walk catalog nodes checking for exception reports and classify each error
@@ -159,6 +190,12 @@ def collect_errors(catalog,base):
 	for tablename,cls in base.__tables__.items():
 		mapper = inspect(cls)
 		joiner[tablename] = set(mapper.relationships.keys())
+	# also check for placeholders nested inside successfully-constructed
+	#   objects via relationship attributes
+	for path,item in list(catalog.nodes.items()):
+		for nested_path, placeholder in _find_nested_placeholders(
+			item, path):
+			catalog.nodes[nested_path] = placeholder
 	errors = []
 	for path,item in catalog.nodes.items():
 		exc = getattr(item,'_exception_report',None)
@@ -198,7 +235,7 @@ def format_errors(errors):
 		if err['extra']:
 			lines.append(
 				f'    invalid keys: {", ".join(sorted(err["extra"]))}')
-		if not err['missing'] and not err['extra']:
-			lines.append(
-				f'    error: {err["exception"]["exception"]}')
+		# always show the underlying exception for diagnostics
+		lines.append(
+			f'    exception: {err["exception"]["exception"]!r}')
 	return '\n'.join(lines)

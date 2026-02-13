@@ -452,7 +452,7 @@ class LSPState:
 			self.get_engine()
 
 		validate_err = []
-		logger.info('starting database update')
+		logger.debug('starting database update')
 		# collect all YAMLAlchemy nodes from the catalog and build a reverse
 		#   map from object to path for error reporting
 		heap_items = [(path,item) for path,item in catalog_y.nodes.items()
@@ -472,7 +472,7 @@ class LSPState:
 			if not getattr(type(item), '_is_join_table', False)]
 		heap_join = [item for item in heap_alt
 			if getattr(type(item), '_is_join_table', False)]
-		logger.info(
+		logger.debug(
 			f'top-level rows: {len(heap_regular)} regular, '
 			f'{len(heap_join)} join')
 		with Session(self.engine,
@@ -533,7 +533,7 @@ class LSPState:
 			#   get another YAML instance
 			self.yaml.dump(doc,string_stream)
 			text_out = string_stream.getvalue()
-			logger.info(f'dumping data:\n{text_out}')
+			logger.debug(f'dumping data:\n{text_out}')
 			string_stream.close()
 
 class MockLSPServerDocument:
@@ -700,7 +700,7 @@ class PullDiagnosticServer(LanguageServer):
 			path = err['path']
 			keys_miss = err['missing']
 			keys_extra = err['extra']
-			logger.info(dict(
+			logger.debug(dict(
 				keys_miss=keys_miss,
 				keys_extra=keys_extra,))
 			if keys_miss:

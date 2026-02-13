@@ -29,6 +29,8 @@ from .truss import MaxLen
 from .truss.schema import Annotated
 from .truss.schema import truss_load
 from .truss.schema import truss_loads
+from .truss.schema import inspect_models
+from .truss.schema import validates
 
 __all__ = [
 	# features: interact
@@ -56,6 +58,8 @@ __all__ = [
 	'Annotated',
 	'truss_load',
 	'truss_loads',
+	'inspect_models',
+	'validates',
 ]
 
 import logging

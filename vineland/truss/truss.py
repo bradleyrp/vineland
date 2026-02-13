@@ -35,6 +35,9 @@ from vineland import classprop
 
 # pyright: reportAttributeAccessIssue=false
 
+# note features in this file via anthropic opus 4.6 via claude code, however
+#   it leveraged significant existing code
+
 # use a central YAML instance
 yaml = YAML()
 
@@ -187,7 +190,40 @@ class YAMLAlchemy:
 				missing_keys = cls._columns_required - data.keys()
 				if missing_keys:
 					raise Exception(f'missing keys: {missing_keys}')
+				# check validator discovery
+				from sqlalchemy import inspect as _sa_inspect
+				try:
+					_mapper = _sa_inspect(cls)
+					_vals = {k: v for k, v in _mapper.validators.items()}  # pyright: ignore[reportOptionalMemberAccess]
+					logger.debug(
+						f'from_yaml {cls.__name__}: '
+						f'mapper_validators={_vals} '
+						f'data_keys={list(data.keys())}')
+				except Exception as _e:
+					logger.debug(f'from_yaml {cls.__name__}: '
+						f'inspect failed: {_e}')
+				# force mapper configuration and check init
+				from sqlalchemy.orm import configure_mappers
+				configure_mappers()
+				_init = cls.__init__
+				_init_closure = getattr(_init, '__closure__', None)
+				_init_freevars = getattr(getattr(_init, '__code__', None), 'co_freevars', ())
+				_class_cell = None
+				if _init_closure and '__class__' in _init_freevars:
+					_idx = _init_freevars.index('__class__')
+					_class_cell = _init_closure[_idx].cell_contents
+				print(f'DEBUG from_yaml {cls.__name__}.__init__={_init} '
+					f'freevars={_init_freevars} '
+					f'__class__cell={_class_cell} '
+					f'is_cls={_class_cell is cls}')
 				instance = cls(**data)
+				# test if setattr triggers validator
+				logger.debug(f'instance type = {type(instance).__name__}')
+				if hasattr(instance, 'cache_path'):
+					logger.debug(f'cache_path = {instance.cache_path!r}')
+					old_val = instance.cache_path
+					instance.cache_path = old_val
+					logger.debug('setattr survived')
 				instance._exception_report = None
 			except Exception as exc:
 				logger.info(
@@ -217,6 +253,11 @@ class YAMLAlchemy:
 			#   attribute. this motivated a warning, namely that one should
 			#   never unpack any YAML objects. do not use the value attribute.
 			#   the serializer should be separate
+			if hasattr(cls,'__table__') and cls._columns_all:
+				raise ExceptionMissingTag(
+					f'!{cls.__tablename__} expects a mapping but received '
+					f'a sequence. check that the YAML uses key-value pairs '
+					f'instead of a bare list')
 			args = ruamel.yaml.constructor.SafeConstructor.construct_sequence(
 				constructor,node,deep=True)
 			instance = None
@@ -341,10 +382,31 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		"""
 		global yaml  # noqa F824
 		super().__init_subclass__(**kwargs)
-		logger.info(
+		logger.debug(
 			f"{cls.__name__} subclassed from {cls.__base__.__name__}")
-		table_name = getattr(cls,'__tablename__',None)
-		if table_name is not None:
+		# use __dict__ to check for own __tablename__, not inherited from
+		#   an STI parent. STI children share the parent's table and must
+		#   not be treated as having their own __tablename__
+		table_name = cls.__dict__.get('__tablename__',None)
+		mapper_args = cls.__dict__.get('__mapper_args__',{})
+		is_sti_child = (
+			table_name is None and
+			'polymorphic_identity' in mapper_args)
+		is_abstract = getattr(cls,'_abstract',False)
+		if is_sti_child:
+			# STI child: no __tablename__ but has polymorphic_identity
+			#   register a YAML tag derived from the identity
+			identity = mapper_args['polymorphic_identity']
+			cls.__tables__[identity] = cls
+			cls.yaml_tag = f'!{identity}'
+			def rep(self, data):
+				return self.represent_scalar(
+					self.yaml_tag,
+					data.to_dict())
+			yaml.representer.add_representer(cls, rep)
+			yaml.register_class(cls)
+			cls.get_required_columns()
+		elif table_name is not None:
 			# we store the tables directly instead of using the weakref method
 			#   that we use for instances
 			cls.__tables__[table_name] = cls
@@ -354,7 +416,10 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 					self.yaml_tag,
 					data.to_dict())
 			yaml.representer.add_representer(cls, rep)
-			yaml.register_class(cls)
+			# skip YAML constructor registration for abstract STI parents
+			#   so they cannot be directly instantiated from YAML
+			if not is_abstract:
+				yaml.register_class(cls)
 			# compute the required columns for later, and attach them when we
 			#   subclass. note that it causes problems to do this in a
 			#   constructor, which is highly redundant anyway
@@ -417,7 +482,7 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		keys_m = {i: ii for ii,i in enumerate(keys)}
 		keys_out = sorted(attrs,
 			key=lambda x: (keys_m.get(x, len(keys)), attrs.index(x)))
-		logger.info(f'outbound keys: {keys_out}')
+		logger.debug(f'outbound keys: {keys_out}')
 		return keys_out
 
 def get_natural_key(cls):
