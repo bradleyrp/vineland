@@ -207,12 +207,13 @@ class YAMLAlchemy:
 				configure_mappers()
 				_init = cls.__init__
 				_init_closure = getattr(_init, '__closure__', None)
-				_init_freevars = getattr(getattr(_init, '__code__', None), 'co_freevars', ())
+				_init_freevars = (getattr(getattr(_init, '__code__', None),
+					'co_freevars', ()))
 				_class_cell = None
 				if _init_closure and '__class__' in _init_freevars:
 					_idx = _init_freevars.index('__class__')
 					_class_cell = _init_closure[_idx].cell_contents
-				print(f'DEBUG from_yaml {cls.__name__}.__init__={_init} '
+				logger.debug(f'from_yaml {cls.__name__}.__init__={_init} '
 					f'freevars={_init_freevars} '
 					f'__class__cell={_class_cell} '
 					f'is_cls={_class_cell is cls}')

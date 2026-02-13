@@ -689,10 +689,12 @@ class Schema:
 			if _user_init is not None:
 				import types
 				freevars = _user_init.__code__.co_freevars
-				print(f'DEBUG __init__ fix {class_name}: '
+				len_closure = (len(_user_init.__closure__)
+					if _user_init.__closure__ else 0)
+				logger.debug(f'__init__ fix {class_name}: '
 					f'freevars={freevars} '
 					f'has_closure={_user_init.__closure__ is not None} '
-					f'closure_len={len(_user_init.__closure__) if _user_init.__closure__ else 0}')
+					f'closure_len={len_closure}')
 				if '__class__' in freevars and _user_init.__closure__:
 					idx = freevars.index('__class__')
 					new_cells = list(_user_init.__closure__)
@@ -704,8 +706,8 @@ class Schema:
 						_user_init.__defaults__,
 						tuple(new_cells))
 					new_cls.__init__ = fixed_init
-					cell_val = fixed_init.__closure__[idx].cell_contents
-					print(f'DEBUG __class__ cell set to: {cell_val} '
+					cell_val = fixed_init.__closure__[idx].cell_contents  # pyright: ignore[reportOptionalSubscript]
+					logger.debug(f'__class__ cell set to: {cell_val} '
 						f'(is new_cls={cell_val is new_cls})')
 				else:
 					new_cls.__init__ = _user_init
