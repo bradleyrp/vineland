@@ -20,7 +20,7 @@ else
 	fi
 	source $DIR/$_MY_VENV_SPOT/bin/activate
 	# profile hook for a custom environment
-	if [ -f $DIR/$_MY_VENV_SPOT/etc/profile.zsh ]; then
-		source $DIR/$_MY_VENV_SPOT/etc/profile.zsh
+	if [ -f $DIR/$_MY_VENV_SPOT/etc/profile.sh ]; then
+		source $DIR/$_MY_VENV_SPOT/etc/profile.sh
 	fi
 fi

@@ -25,7 +25,7 @@ CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
 LOCAL_VENV = .venv
 PYTHON_VERSION_MIN=3.14
 CONFIG_PATH=~/.config/${NAME}
-CONFIG_COMPLETION=${CONFIG_PATH}/${CLI_HOOK}-completer.zsh
+CONFIG_COMPLETION=${CONFIG_PATH}/${CLI_HOOK}-completer
 
 ALL: help
 help:
@@ -75,7 +75,7 @@ test:
 # use EXTRAS=dev to install optional dependencies e.g. make install EXTRAS=dev
 EXTRAS ?=
 INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
-install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.zsh
+install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.sh
 	@if [ -x "$$(command -v uv)" ]; then \
 		set -x; uv pip install -U -e $(INSTALL_SPEC); \
 	else \
@@ -135,20 +135,26 @@ cleanall:
 #   note that this is activated by go.sh but not standard venv activation
 #   note when adapting this you must use the project.scripts name below
 define AUTOCOMPLETE_HOOKS
-autoload -Uz compinit && compinit
-eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
-_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
-source ${CONFIG_COMPLETION}
+if [ -n "$$ZSH_VERSION" ]; then
+  autoload -Uz compinit && compinit
+  eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
+  _${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.zsh
+  source ${CONFIG_COMPLETION}.zsh
+elif [ -n "$$BASH_VERSION" ]; then
+  eval $$(_${CLI_HOOK_UPPER}_COMPLETE=bash_source ${CLI_HOOK})
+  _${CLI_HOOK_UPPER}_COMPLETE=bash_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.bash
+  source ${CONFIG_COMPLETION}.bash
+fi
 endef
 export AUTOCOMPLETE_HOOKS
 
 # update the profile
 # also prepare a config path once here
 FORCE: ;
-$(LOCAL_VENV)/etc/profile.zsh: FORCE
+$(LOCAL_VENV)/etc/profile.sh: FORCE
 	@mkdir -p $(LOCAL_VENV)/etc
 	@mkdir -p ${CONFIG_PATH}
-	@echo "$$AUTOCOMPLETE_HOOKS" > $(LOCAL_VENV)/etc/profile.zsh
+	@echo "$$AUTOCOMPLETE_HOOKS" > $(LOCAL_VENV)/etc/profile.sh
 
 ### FEATURE: sublime text
 
@@ -184,3 +190,14 @@ failsafe:
 	--exclude='__pycache__' \
 	--exclude='*.pyc' \
 	./ ./.backup/
+
+### FEATURE: check size
+
+.PHONY: size
+size:
+	@if [ "$$(uname)" = "Darwin" ]; then \
+		git ls-files -c -z --full-name | xargs -0 stat -f %z; \
+	else \
+		git ls-files -c -z --full-name | xargs -0 stat -c %s; \
+	fi | awk '{sum += $$1} END {printf(\
+	"status: tracked files: %.2f MiB\n", sum / 1024 / 1024)}'
