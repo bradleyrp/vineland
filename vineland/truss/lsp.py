@@ -45,7 +45,6 @@ dev_row_completions = False
 
 logger = logging.getLogger(__name__)
 
-
 ### CLI
 
 def get_sandbox():
@@ -88,6 +87,8 @@ def get_truss_target(target):
 
 def lsp_start(*,target_ask,filename=None,debug_mode=False):
 	make_server(debug_mode=debug_mode,target=target_ask)
+	if debug_mode:
+		logger.setLevel(logging.DEBUG)
 	if filename is None:
 		server.start_io()
 	else:
@@ -352,6 +353,9 @@ class LSPState:
 				f'cannot import module {target}, exception: {exc}')
 			self.base = None
 			return
+		# trigger lazy finalization before make_truss_document so DSL
+		#   wrappers resolve to a real SQLAlchemy DeclarativeBase
+		self.base.__tables__  # noqa: B018
 		make_truss_document(self.base)
 		# after we get truss objects we build YAML instances
 		from vineland.truss.truss import get_yaml

@@ -179,7 +179,7 @@ class Schema:
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
 		self._model_map: dict = {}
-		self._custom_tags: list[tuple[str, str]] = []
+		self._custom_tags: list[tuple[str, str, Any]] = []
 		self._finalized_base = None
 		# create a base class suitable for subclassing that lazily
 		#   finalizes the schema on first attribute access
@@ -201,7 +201,7 @@ class Schema:
 		"""return the yaml tags implied by registered tables and custom tags."""
 		tags = [f'!{bp.__dict__.get("__tablename__", _snake_case(bp.__name__))}'
 			for bp in self._blueprints]
-		tags.extend(tag for tag, _ in self._custom_tags)
+		tags.extend(tag for tag, _, _ in self._custom_tags)
 		return tags
 
 	@property
@@ -214,14 +214,15 @@ class Schema:
 			f' mapping'
 			for bp in self._blueprints]
 		tags.extend(f'{tag} {yaml_type}'
-			for tag, yaml_type in self._custom_tags)
+			for tag, yaml_type, _ in self._custom_tags)
 		return tags
 
-	def register_tag(self, tag: str, yaml_type: str = 'mapping'):
+	def register_tag(self, tag: str, yaml_type: str = 'mapping',
+			constructor=None):
 		"""register a custom yaml tag with this schema."""
 		if not tag.startswith('!'):
 			tag = f'!{tag}'
-		self._custom_tags.append((tag, yaml_type))
+		self._custom_tags.append((tag, yaml_type, constructor))
 
 	@dataclass_transform()
 	def table(self, cls):
@@ -846,7 +847,13 @@ class Schema:
 					retval=True,
 					propagate=False)
 
-		# phase 8: return Base
+		# phase 8: apply custom tag constructors registered via register_tag
+		yaml = get_yaml()
+		for tag, yaml_type, constructor in self._custom_tags:
+			if constructor is not None:
+				yaml.Constructor.add_constructor(tag, constructor)
+
+		# phase 9: return Base
 		return Base
 
 @dataclass_transform()

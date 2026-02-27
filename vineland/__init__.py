@@ -31,6 +31,7 @@ from .truss.schema import truss_load
 from .truss.schema import truss_loads
 from .truss.schema import inspect_models
 from .truss.schema import validates
+from .truss.truss import get_yaml as truss_yaml
 
 __all__ = [
 	# features: interact
@@ -60,6 +61,7 @@ __all__ = [
 	'truss_loads',
 	'inspect_models',
 	'validates',
+	'truss_yaml',
 ]
 
 import logging

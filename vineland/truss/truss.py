@@ -39,6 +39,9 @@ from vineland import classprop
 #   it leveraged significant existing code
 
 # use a central YAML instance
+import warnings
+from ruamel.yaml.error import ReusedAnchorWarning
+warnings.filterwarnings('ignore', category=ReusedAnchorWarning)
 yaml = YAML()
 
 def get_yaml():

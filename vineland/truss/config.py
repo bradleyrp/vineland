@@ -6,17 +6,13 @@ from pathlib import Path
 import logging
 from typing import Annotated
 from functools import wraps
-from ruamel.yaml import YAML
 from vineland import datastore
-from vineland.truss.truss import use_yaml_null_explicit
+from vineland.truss.truss import get_yaml
 from vineland.truss.db import TrussDB
 from vineland.truss.schema import TrussBase
 from vineland.truss.schema import Unique
 
 logger = logging.getLogger(__name__)
-
-yaml = YAML()
-use_yaml_null_explicit(yaml)
 
 ### DATABASE
 
@@ -24,7 +20,7 @@ class Base(TrussBase):
 	pass
 
 class TrussConfig(Base):
-	__tablename__ = "vineland_truss_config"
+	__tablename__ = "truss_config"
 	store: list["TrussStore"]
 
 	def get_store(self,name=None,path=None) -> TrussStore:
@@ -43,7 +39,7 @@ class TrussConfig(Base):
 		raise AssertionError('unreachable')
 
 class TrussStore(Base):
-	__tablename__ = "vineland_truss_store"
+	__tablename__ = "truss_store"
 	name: Annotated[str, Unique]
 	path: Annotated[str, Unique]
 
@@ -68,6 +64,8 @@ def read_config(*,config_fn,use_lock=False):
 	is_exists = conf_f.exists()
 
 	# read the existing data
+	# trigger finalization so config schema YAML tags are registered
+	yaml = get_yaml()
 	if is_exists:
 		with opener(conf_f) as fp:
 			data = yaml.load(fp.read())
@@ -82,6 +80,7 @@ def write_config(*,data,conf,use_lock=False):
 	"""
 	conf_f = conf.expanduser()
 	opener = datastore if use_lock else open
+	yaml = get_yaml()
 	with opener(conf_f,'w') as fp:
 		yaml.dump(data,fp)
 
