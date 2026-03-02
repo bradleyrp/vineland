@@ -55,29 +55,41 @@ def get_default_config():
 		config_dn.mkdir(parents=True,exist_ok=True)
 	return config_dn, config_fn
 
-def read_config(*,config_fn,use_lock=False):
+def read_config(base=None,*,config_fn,default=None,use_lock=False):
 	"""
 	Read a config.
 	"""
+	if base is None:
+		base = Base
+	# trigger finalization so config schema YAML tags are registered
+	if hasattr(base, '_finalize'):
+		base._finalize()
 	opener = datastore if use_lock else open
 	conf_f = Path(config_fn).expanduser()
 	is_exists = conf_f.exists()
 
 	# read the existing data
-	# trigger finalization so config schema YAML tags are registered
 	yaml = get_yaml()
 	if is_exists:
 		with opener(conf_f) as fp:
 			data = yaml.load(fp.read())
 	else:
 		# build a default configuration
-		data = TrussConfig(store=[])
+		if default is not None:
+			data = default
+		else:
+			data = TrussConfig(store=[])
 	return data
 
-def write_config(*,data,conf,use_lock=False):
+def write_config(base=None,*,data,conf,use_lock=False):
 	"""
 	Write the config.
 	"""
+	if base is None:
+		base = Base
+	# trigger finalization so YAML tags are registered
+	if hasattr(base, '_finalize'):
+		base._finalize()
 	conf_f = conf.expanduser()
 	opener = datastore if use_lock else open
 	yaml = get_yaml()
@@ -92,7 +104,7 @@ def _resolve_config(config):
 	if config is not None:
 		return config
 	_, config_fn = get_default_config()
-	config = read_config(config_fn=config_fn)
+	config = read_config(Base, config_fn=config_fn)
 	setattr(config, '_truss_config_fn', config_fn)
 	return config
 
@@ -134,7 +146,7 @@ def truss_store_init(*,path,name,_truss_config=None):
 			TrussStore(path=str(path),name=name),
 			parent=_truss_config,
 			field='store')
-	write_config(
+	write_config(Base,
 		data=_truss_config,
 		conf=getattr(_truss_config,'_truss_config_fn'))
 

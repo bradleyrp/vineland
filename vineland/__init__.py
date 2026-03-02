@@ -33,6 +33,19 @@ from .truss.schema import inspect_models
 from .truss.schema import validates
 from .truss.truss import get_yaml as truss_yaml
 
+# features: load context
+from .truss.settings import load_context
+from .truss.settings import get_load_context
+
+# features: settings
+from .truss.settings import resolve_settings
+from .truss.settings import load_settings
+from .truss.settings import save_settings
+from .truss.settings import get_config_path
+from .truss.settings import list_env
+from .truss.config import read_config
+from .truss.config import write_config
+
 __all__ = [
 	# features: interact
 	'interact',
@@ -62,6 +75,17 @@ __all__ = [
 	'inspect_models',
 	'validates',
 	'truss_yaml',
+	# features: load context
+	'load_context',
+	'get_load_context',
+	# features: settings
+	'resolve_settings',
+	'load_settings',
+	'save_settings',
+	'get_config_path',
+	'list_env',
+	'read_config',
+	'write_config',
 ]
 
 import logging
