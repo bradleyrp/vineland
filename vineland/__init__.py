@@ -13,6 +13,7 @@ from .utils import delveset
 from .utils import classprop
 from .utils import import_remote
 from .utils import yaml_str
+from .system import basher
 
 # features: datastore (file utilities)
 from .datastore import NamedTemporaryFile
@@ -58,6 +59,7 @@ __all__ = [
 	'classprop',
 	'import_remote',
 	'yaml_str',
+	'basher',
 	# features: datastore
 	'NamedTemporaryFile',
 	'datastore',
