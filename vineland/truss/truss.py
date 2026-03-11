@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
+import os
 import typing
 import weakref
 from typing import Any
@@ -221,13 +222,6 @@ class YAMLAlchemy:
 					f'__class__cell={_class_cell} '
 					f'is_cls={_class_cell is cls}')
 				instance = cls(**data)
-				# test if setattr triggers validator
-				logger.debug(f'instance type = {type(instance).__name__}')
-				if hasattr(instance, 'cache_path'):
-					logger.debug(f'cache_path = {instance.cache_path!r}')
-					old_val = instance.cache_path
-					instance.cache_path = old_val
-					logger.debug('setattr survived')
 				instance._exception_report = None
 			except Exception as exc:
 				logger.info(
@@ -561,6 +555,8 @@ def alchemy_session(
 		else:
 			yield None
 	except sqlalchemy_exc.SQLAlchemyError as e:
+		if os.environ.get('VINELAND_DEBUG'):
+			raise
 		raise Exception(str(e)) from None
 	finally:
 		pass

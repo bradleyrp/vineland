@@ -24,6 +24,7 @@ Usage::
 # note this feature via anthropic opus 4.5 via claude code
 
 import json
+import os
 import sys
 import datetime as dt
 import typing
@@ -990,8 +991,15 @@ def truss_load(filename,base,use_lock=False):
 	data = yaml.load(text)
 	data_raw = yaml_validator.load(text)
 	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base)
+	errors = collect_errors(catalog,base,raw=data_raw)
 	if errors:
+		if os.environ.get('VINELAND_DEBUG'):
+			logger.error(format_errors(errors))
+			# re-raise the first original exception for a full traceback
+			for err in errors:
+				exc = err.get('exception', {}).get('exception')
+				if exc is not None:
+					raise exc
 		raise ValueError(format_errors(errors))
 	return data
 
@@ -1006,7 +1014,14 @@ def truss_loads(text,base):
 	data = yaml.load(text)
 	data_raw = yaml_validator.load(text)
 	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base)
+	errors = collect_errors(catalog,base,raw=data_raw)
 	if errors:
+		if os.environ.get('VINELAND_DEBUG'):
+			logger.error(format_errors(errors))
+			# re-raise the first original exception for a full traceback
+			for err in errors:
+				exc = err.get('exception', {}).get('exception')
+				if exc is not None:
+					raise exc
 		raise ValueError(format_errors(errors))
 	return data
