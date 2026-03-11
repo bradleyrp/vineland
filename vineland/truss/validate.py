@@ -146,6 +146,49 @@ class CatalogYAML:
 		lc = self.annotate['docpos'][path]
 		return lc.data[key]
 
+def _find_unrecognized_tags(raw, known_tags, path=()):
+	"""
+	Recursively walk the raw YAML tree (CommentedMap/CommentedSeq) and yield
+	(path, tag_str) for any node whose tag is not in known_tags.
+	"""
+	# check tag on any node type (mapping, sequence, or scalar)
+	tag = getattr(raw, 'tag', None)
+	if tag is not None:
+		tag_str = str(tag.value) if hasattr(tag, 'value') else str(tag)
+		if tag_str.startswith('!') and tag_str not in known_tags:
+			yield (path, tag_str)
+	# recurse into children
+	if isinstance(raw, dict):
+		for key, value in raw.items():
+			yield from _find_unrecognized_tags(
+				value, known_tags, path + (key,))
+	elif isinstance(raw, Sequence) and not isinstance(raw, str):
+		for i, item in enumerate(raw):
+			yield from _find_unrecognized_tags(
+				item, known_tags, path + (i,))
+
+def collect_tag_errors(raw, base):
+	"""
+	Build the set of known tags from registered tables and check the raw YAML
+	tree for unrecognized tags. returns a list of error dicts with kind set to
+	"unrecognized_tag".
+	"""
+	tables = base.get_tables(include_document=True)
+	known_tags = {f'!{name}' for name in tables.keys()}
+	# include custom tags registered via Schema.register_tag
+	schema = getattr(base, '_schema', None)
+	if schema is not None:
+		known_tags.update(
+			tag for tag, _, _ in getattr(schema, '_custom_tags', []))
+	errors = []
+	for path, tag_str in _find_unrecognized_tags(raw, known_tags):
+		errors.append(dict(
+			kind='unrecognized_tag',
+			path=path,
+			tag=tag_str,
+			known_tags=sorted(known_tags),))
+	return errors
+
 def _find_nested_placeholders(item, path, visited=None):
 	"""
 	Recursively find YAMLAlchemyPlaceHolder objects nested inside
@@ -177,14 +220,20 @@ def _find_nested_placeholders(item, path, visited=None):
 						yield from _find_nested_placeholders(
 							child, child_path, visited)
 
-def collect_errors(catalog,base):
+def collect_errors(catalog,base,raw=None):
 	"""
 	Walk catalog nodes checking for exception reports and classify each error
-	into missing keys and extra keys.
+	into missing keys and extra keys. when raw is provided, also checks for
+	unrecognized YAML tags in the raw tree.
 
 	Returns a list of structured error dicts with keys: path, tablename,
-	missing, extra, exception, data.
+	missing, extra, exception, data. unrecognized tag errors have kind set
+	to "unrecognized_tag".
 	"""
+	# check for unrecognized tags in the raw tree
+	tag_errors = []
+	if raw is not None:
+		tag_errors = collect_tag_errors(raw, base)
 	# compute relationship keys from the base tables
 	joiner = {}
 	for tablename,cls in base.__tables__.items():
@@ -218,7 +267,23 @@ def collect_errors(catalog,base):
 				extra=keys_extra,
 				exception=exc,
 				data=exc['data'],))
-	return errors
+	# when unrecognized tags are present, suppress cascade errors on objects
+	#   that are ancestors of or at the same path as an unrecognized tag,
+	#   since these are consequences of the tag failure, not independent
+	#   errors
+	if tag_errors:
+		tag_paths = [tuple(te['path']) for te in tag_errors]
+		filtered = []
+		for err in errors:
+			err_path = tuple(err['path'])
+			is_cascade = any(
+				tp[:len(err_path)] == err_path
+				for tp in tag_paths)
+			if is_cascade and not err['missing'] and not err['extra']:
+				continue
+			filtered.append(err)
+		errors = filtered
+	return tag_errors + errors
 
 def format_errors(errors):
 	"""
@@ -228,6 +293,15 @@ def format_errors(errors):
 	lines = ['validation errors in truss document:']
 	for err in errors:
 		path_str = ' > '.join(str(p) for p in err['path']) or 'root'
+		if err.get('kind') == 'unrecognized_tag':
+			tag = err['tag']
+			lines.append(f'  {tag} (path: {path_str}):')
+			lines.append(
+				f'    unrecognized tag "{tag}" has no corresponding'
+				f' model class')
+			lines.append(
+				f'    available tags: {", ".join(err["known_tags"])}')
+			continue
 		lines.append(f'  !{err["tablename"]} (path: {path_str}):')
 		if err['missing']:
 			lines.append(

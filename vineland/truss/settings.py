@@ -178,7 +178,18 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	# layer 2: settings.yaml
 	existing = load_settings(app_name, base)
 	if existing is not None:
-		_overlay(merged, _instance_to_dict(existing))
+		file_data = _instance_to_dict(existing)
+		if not file_data:
+			config_fn = get_config_path(app_name)
+			report = getattr(existing, '_exception_report', None)
+			if report:
+				raise RuntimeError(
+					f'failed to load {config_fn}: {report["exception"]}')
+			raise RuntimeError(
+				f'{config_fn} exists but produced no usable fields '
+				f'(loaded type: {type(existing).__name__}). '
+				f're-run init to regenerate the file.')
+		_overlay(merged, file_data)
 	# layer 3: env vars
 	_overlay(merged, scan_env(app_name, model))
 	# layer 4: cli args
