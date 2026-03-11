@@ -13,6 +13,7 @@ from .utils import delveset
 from .utils import classprop
 from .utils import import_remote
 from .utils import yaml_str
+from .system import basher
 
 __all__ = [
 	# features: interact
@@ -26,6 +27,7 @@ __all__ = [
 	'classprop',
 	'import_remote',
 	'yaml_str',
+	'basher',
 ]
 
 import logging
