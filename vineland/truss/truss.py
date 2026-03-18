@@ -36,20 +36,46 @@ from vineland import classprop
 
 # pyright: reportAttributeAccessIssue=false
 
-# note features in this file via anthropic opus 4.6 via claude code, however
-#   it leveraged significant existing code
-
-# use a central YAML instance
+# default YAML instance for non-schema uses (config, settings)
 import warnings
 from ruamel.yaml.error import ReusedAnchorWarning
 warnings.filterwarnings('ignore', category=ReusedAnchorWarning)
-yaml = YAML()
+_default_yaml = YAML()
 
-def get_yaml():
+def _make_isolated_yaml():
 	"""
-	Make the global yaml instance available at the root level.
+	Create a YAML instance with isolated constructor and representer registries.
+	`ruamel.yaml` shares these as class-level dicts, so we create unique
+	subclasses to prevent cross-schema leakage. the subclasses must be set
+	before the constructor and representer properties are first accessed,
+	since they are lazily created.
 	"""
-	return yaml
+	y = YAML()
+	# subclass the Constructor and Representer so add_constructor and
+	#   add_representer (which are classmethods) operate on a private
+	#   copy of the registry instead of the shared parent class dict.
+	#   we must set these before accessing y.constructor or y.representer
+	#   because those properties lazily instantiate from y.Constructor
+	OrigCtor = y.Constructor
+	OrigRepr = y.Representer
+	y.Constructor = type('IsolatedCtor', (OrigCtor,), {
+		'yaml_constructors': OrigCtor.yaml_constructors.copy()})
+	y.Representer = type('IsolatedRepr', (OrigRepr,), {
+		'yaml_representers': OrigRepr.yaml_representers.copy(),
+		'yaml_multi_representers': OrigRepr.yaml_multi_representers.copy()})
+	return y
+
+def get_yaml(base=None):
+	"""
+	Return a YAML instance. When a truss Base is provided, return the per-schema
+	instance so that multiple schemas can register independent tags. Falls
+	back to the default instance for non-schema uses (config, settings).
+	"""
+	if base is not None:
+		y = getattr(base, '_yaml', None)
+		if y is not None:
+			return y
+	return _default_yaml
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
@@ -58,9 +84,11 @@ logger_ser = logging.getLogger('serializer')
 # logger_ser.setLevel(logging.INFO)
 
 ### SERIALIZER
-### overload sqlalchemy_serializer to recursively build the document
 
 class SerializerSpecial(Serializer):
+	"""
+	Overload sqlalchemy_serializer to recursively build the document.
+	"""
 
 	def __init__(self, **kwargs):
 		# DEV on version 1.4.12 we included the following line:
@@ -378,10 +406,13 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		"""
 		Link a SQLAlchemy Table with YAML.
 		"""
-		global yaml  # noqa F824
 		super().__init_subclass__(**kwargs)
 		logger.debug(
 			f"{cls.__name__} subclassed from {cls.__base__.__name__}")
+		# use the per-schema YAML instance attached to the base
+		y = getattr(cls, '_yaml', None)
+		if y is None:
+			return
 		# use __dict__ to check for own __tablename__, not inherited from
 		#   an STI parent. STI children share the parent's table and must
 		#   not be treated as having their own __tablename__
@@ -401,8 +432,8 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 				return self.represent_scalar(
 					self.yaml_tag,
 					data.to_dict())
-			yaml.representer.add_representer(cls, rep)
-			yaml.register_class(cls)
+			y.representer.add_representer(cls, rep)
+			y.register_class(cls)
 			cls.get_required_columns()
 		elif table_name is not None:
 			# we store the tables directly instead of using the weakref method
@@ -413,11 +444,11 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 				return self.represent_scalar(
 					self.yaml_tag,
 					data.to_dict())
-			yaml.representer.add_representer(cls, rep)
+			y.representer.add_representer(cls, rep)
 			# skip YAML constructor registration for abstract STI parents
 			#   so they cannot be directly instantiated from YAML
 			if not is_abstract:
-				yaml.register_class(cls)
+				y.register_class(cls)
 			# compute the required columns for later, and attach them when we
 			#   subclass. note that it causes problems to do this in a
 			#   constructor, which is highly redundant anyway
@@ -484,8 +515,10 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		return keys_out
 
 def get_natural_key(cls):
-	"""return the natural key column name for a truss ORM class.
-	  checks _natural_key, then _unique_fields, then scans columns."""
+	"""
+	Return the natural key column name for a truss ORM class.
+	Checks _natural_key, then _unique_fields, then scans columns.
+	"""
 	if hasattr(cls, '_natural_key'):
 		return cls._natural_key
 	if hasattr(cls, '_unique_fields') and cls._unique_fields:
@@ -498,25 +531,30 @@ def get_natural_key(cls):
 ### OPERATIONS
 ### functions that act on truss classes
 
-def truss_base(cls):
+def truss_base(cls, yaml=None):
 	"""
 	Merge SQLAlchemy and YAML.
 	"""
-	global yaml  # noqa F824
 	if DeclarativeBase in cls.__mro__:
 		# preemptively avoiding unnecessary invocations of DeclarativeBase
 		raise Exception('when using @truss_base, there is no need to derive '
 			'from sqlalchemy.orm.DeclarativeBase')
 
 	attrs_keys = ('_table_order',)
+	# use the provided YAML instance or create a new per-schema instance
+	#   so multiple schemas can register independent tags
+	y = yaml if yaml is not None else _make_isolated_yaml()
 	def rep_list(self, data):
 		return self.represent_sequence(u'tag:yaml.org,2002:seq',data)
-	# get the yaml instance
-	yaml.representer.add_representer(InstrumentedList, rep_list)
-	# DEV this might be harming the downstream type hinting
+	y.representer.add_representer(InstrumentedList, rep_list)
 	attrs: Dict[str,Any] = dict([(k,cls.__dict__[k])
 		for k in attrs_keys
 		if k in cls.__dict__])
+	attrs['_yaml'] = y
+	# each base gets its own table and row registries so multiple
+	#   schemas do not collide
+	attrs['__tables__'] = {}
+	attrs['__rows__'] = defaultdict(list)
 	base_out = type("TrussBaseRaw",
 		(DeclarativeBase, TrussBaseRaw,),
 		attrs,)
@@ -562,7 +600,6 @@ def alchemy_session(
 		pass
 
 ### DOCUMENT
-### automatically convert a schema into a document legible to the LSP
 
 def make_truss_document(Base):  # noqa: C901
 	"""
@@ -570,8 +607,12 @@ def make_truss_document(Base):  # noqa: C901
 	"""
 	# resolve TrussBase wrapper to the real SQLAlchemy DeclarativeBase
 	#   when using the schema DSL with lazy finalization
+	if hasattr(Base, '_finalize'):
+		Base._finalize()
 	if hasattr(Base, '_real_base') and Base._real_base is not None:
 		Base = Base._real_base
+	# use the per-schema YAML instance
+	y = get_yaml(Base)
 	tables = Base.__tables__
 	if 'document' in tables:
 		raise AssertionError('collision on the table named "document"')
@@ -658,7 +699,7 @@ def make_truss_document(Base):  # noqa: C901
 		cls.from_yaml = _make_join_from_yaml(cls)
 		# re-register the YAML constructor because __init_subclass__
 		#   registered the parent from_yaml before we overrode it
-		yaml.register_class(cls)
+		y.register_class(cls)
 		tables[table_name] = cls
 		# register in __tables__ explicitly because type() bypasses the
 		#   DeclarativeAttributeIntercept metaclass so __init_subclass__

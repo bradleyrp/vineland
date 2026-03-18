@@ -12,8 +12,8 @@ from typing import Any
 from vineland.interact import debugger_click
 from vineland.cli import cli_parent
 from vineland.truss.lsp import lsp_start
-from vineland.truss.lsp import lsp_test
 from vineland.truss.lsp import lsp_validate
+from vineland.truss.lsp import lsp_demo
 from vineland.truss.lsp import make_sandbox
 from vineland.truss.config import truss_finder
 from vineland.truss.config import truss_store_init
@@ -68,19 +68,6 @@ def start_cli(*,target_ask,filename,debug_mode=False):
 		filename=filename,
 		debug_mode=debug_mode,)
 
-@cli.command('test')
-@click.option('--target','-t','target_ask',type=str,required=False,default=None)
-@click.option('--file','-f','target_fn',type=str,required=False,default=None)
-@click.option('--debug','-D','debug_mode',is_flag=True,default=False)
-def test_cli(*,target_ask,target_fn,debug_mode):
-	"""
-	Test our LSP protocol on the sandbox.
-	"""
-	return lsp_test(
-		target_ask=target_ask,
-		target_fn=target_fn,
-		debug_mode=debug_mode)
-
 @cli.command('validate')
 @click.option('--target','-t','target',type=str,required=True,
 	help='Path to schema.py or import string for the Base class.')
@@ -95,6 +82,17 @@ def validate_cli(*,target,filename,debug_mode):
 		target=target,
 		filename=filename,
 		debug_mode=debug_mode)
+
+@cli.command('demo')
+@click.option('--path','-p',
+	type=click.Path(path_type=Path),
+	required=False, default=None,
+	help='Directory for the demo. Uses a temp directory if omitted.')
+def demo_cli(*,path):
+	"""
+	Create a self-contained demo of the truss LSP for Sublime Text.
+	"""
+	return lsp_demo(path=path)
 
 @cli.command('monitor')
 @debugger_click

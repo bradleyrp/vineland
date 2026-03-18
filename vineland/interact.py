@@ -312,7 +312,7 @@ def diff_code(*,  # noqa: C901
 		addr_this = addr + [name]
 		lineno_this = getattr(node,'lineno',-1)
 		if lineno_this in tree_review:
-			raise AssertionError(f'lineno collision on {lineno_this}')
+			raise ValueError(f'lineno collision on {lineno_this}')
 		tree_review[lineno_this] = {
 			'kind':node.__class__.__name__,
 			'node':node}

@@ -27,16 +27,16 @@ class TrussConfig(Base):
 		if (name is None) == (path is None):
 			raise Exception(
 				f'supply either name or path, name={name}, path={path}')
-		if name is not None:
+		elif name is not None:
 			candidates = [i for i in self.store if i.name == name]
 			if len(candidates) == 0:
 				raise Exception(f'cannot find store named {name}')
 			elif len(candidates) > 1:
-				raise AssertionError(f'name collision: {name}')
+				raise ValueError(f'name collision: {name}')
 			return candidates[0]
-		if path is not None:
+		elif path is not None:
 			raise NotImplementedError
-		raise AssertionError('unreachable')
+		assert False
 
 class TrussStore(Base):
 	__tablename__ = "truss_store"
@@ -69,7 +69,7 @@ def read_config(base=None,*,config_fn,default=None,use_lock=False):
 	is_exists = conf_f.exists()
 
 	# read the existing data
-	yaml = get_yaml()
+	yaml = get_yaml(base)
 	if is_exists:
 		with opener(conf_f) as fp:
 			data = yaml.load(fp.read())
@@ -92,7 +92,7 @@ def write_config(base=None,*,data,conf,use_lock=False):
 		base._finalize()
 	conf_f = conf.expanduser()
 	opener = datastore if use_lock else open
-	yaml = get_yaml()
+	yaml = get_yaml(base)
 	with opener(conf_f,'w') as fp:
 		yaml.dump(data,fp)
 
@@ -112,7 +112,7 @@ def truss_config(func=None, *, key='_truss_config'):
 	"""
 	Decorator that resolves the config kwarg before calling the function.
 	When config is None or not provided, the default vineland config at
-	  ~/.config/vineland/settings.yaml is loaded automatically.
+	`~/.config/vineland/settings.yaml` is loaded automatically.
 
 	Usage::
 
@@ -138,7 +138,7 @@ def truss_config(func=None, *, key='_truss_config'):
 def truss_store_init(*,path,name,_truss_config=None):
 	"""
 	Create a truss store. When config is None, the default location
-	  at ~/.config/vineland/settings.yaml is used.
+	at `~/.config/vineland/settings.yaml` is used.
 	"""
 	path = Path(path).expanduser().absolute()
 	with TrussDB(Base, _truss_config) as db:
@@ -154,7 +154,7 @@ def truss_store_init(*,path,name,_truss_config=None):
 def truss_finder(*,path=None,name=None,_truss_config=None):
 	"""
 	Locate a truss by name or path. When config is None, the default
-	  location at ~/.config/vineland/settings.yaml is used.
+	location at `~/.config/vineland/settings.yaml` is used.
 	"""
 	kwargs = {k: v for k, v in {'name': name, 'path': path}.items()
 		if v is not None}
@@ -170,8 +170,8 @@ def truss_update_sublime_project(schema, project_file):
 	"""
 	Update a sublime project file with yaml custom tags from a schema.
 	Uses JSON5 round-trip parsing to preserve comments and formatting.
-	If yaml.customTags is missing, it is added after the last yaml.*
-	  sibling key in the LSP-yaml settings block.
+	If yaml.customTags is missing, it is added after the last `yaml.*` sibling
+	key in the LSP-yaml settings block.
 	"""
 	from json5.loader import loads as json5_loads
 	from json5.loader import ModelLoader
@@ -233,5 +233,5 @@ def truss_update_sublime_project(schema, project_file):
 		lsp_yaml_settings.keys.append(key)  # pyright: ignore[reportOptionalMemberAccess]
 		lsp_yaml_settings.values.append(new_array)  # pyright: ignore[reportOptionalMemberAccess]
 
-	result = json5_dumps(model, dumper=ModelDumper())
+	result = json5_dumps(model, dumper=ModelDumper())  # pyright: ignore[reportArgumentType]
 	project_path.write_text(result)

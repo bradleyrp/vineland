@@ -4,13 +4,9 @@
 """
 Shared validation logic for truss YAML documents.
 
-Provides tree traversal and error classification that can be used by the LSP
-and by truss_load for developer-friendly error messages.
+Provides tree traversal and error classification that can be used by the LSP and
+by truss_load for developer-friendly error messages.
 """
-
-# note this feature partially via anthropic opus 4.5 via claude code, however
-#   it moved this feature from the author contributions in lsp.py to leverage
-#   them for other uses, namely reporting validation errorts to YAML files
 
 import copy
 import logging
@@ -202,7 +198,7 @@ def _find_nested_placeholders(item, path, visited=None):
 	visited.add(obj_id)
 	if isinstance(item, YAMLAlchemy):
 		mapper = inspect(type(item))
-		for rel_name in mapper.relationships.keys():
+		for rel_name in mapper.relationships.keys():  # pyright: ignore[reportOptionalMemberAccess]
 			val = getattr(item, rel_name, None)
 			if val is None:
 				continue

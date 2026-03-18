@@ -21,8 +21,6 @@ Usage::
 		article: list["Article"]
 """
 
-# note this feature via anthropic opus 4.5 via claude code
-
 import json
 import os
 import sys
@@ -50,8 +48,10 @@ from vineland import datastore
 from vineland.truss.truss import get_yaml
 
 from vineland.truss.truss import truss_base
-from vineland.truss.validate import (
-	CatalogYAML, make_yaml_validator, collect_errors, format_errors)
+from vineland.truss.validate import CatalogYAML
+from vineland.truss.validate import make_yaml_validator
+from vineland.truss.validate import collect_errors
+from vineland.truss.validate import format_errors
 
 import logging
 logging.basicConfig()
@@ -175,13 +175,18 @@ class Schema:
 		#   can call schema.base() explicitly if preferred
 	"""
 
-	def __init__(self, *, table_order: List[str] | None = None):
+	def __init__(self, *, table_order: List[str] | None = None,
+			yaml: 'YAML | None' = None):  # pyright: ignore[reportUndefinedVariable]
 		self._table_order = table_order or []
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
 		self._model_map: dict = {}
 		self._custom_tags: list[tuple[str, str, Any]] = []
 		self._finalized_base = None
+		# each schema owns its own YAML instance so multiple schemas
+		#   can register independent tags without colliding
+		from vineland.truss.truss import _make_isolated_yaml
+		self._yaml = yaml if yaml is not None else _make_isolated_yaml()
 		# create a base class suitable for subclassing that lazily
 		#   finalizes the schema on first attribute access
 		schema_ref = self
@@ -249,12 +254,12 @@ class Schema:
 		"""
 		Generate all SQLAlchemy models and return a truss-compatible Base.
 		"""
-		# phase 1: create Base via truss_base
+		# phase 1: create Base via truss_base with per-schema YAML instance
 		base_attrs = {}
 		if self._table_order:
 			base_attrs['_table_order'] = self._table_order
 		BaseDef = type('Base', (), base_attrs)
-		Base = truss_base(BaseDef)
+		Base = truss_base(BaseDef, yaml=self._yaml)
 
 		# phase 2: classify annotations for each blueprint
 		blueprints_info = {}
@@ -345,8 +350,7 @@ class Schema:
 
 		for class_name, info in by_class.items():
 			for field_name, ref_name in info['rel_lists'].items():
-				pair_key = tuple(sorted([(class_name, field_name),
-					(ref_name, '')]))
+				pair_key = frozenset([class_name, ref_name])
 				if pair_key in processed_pairs:
 					continue
 
@@ -373,16 +377,10 @@ class Schema:
 					# 1-M: class_name owns ref_name
 					one_to_many.append(
 						(class_name, field_name, ref_name, back_single))
-					pair_key2 = tuple(sorted([(class_name, field_name),
-						(ref_name, back_single)]))
-					processed_pairs.add(pair_key2)
 				elif back_list is not None:
 					# M-N
 					many_to_many.append(
 						(class_name, field_name, ref_name, back_list))
-					pair_key2 = tuple(sorted([(class_name, field_name),
-						(ref_name, back_list)]))
-					processed_pairs.add(pair_key2)
 				else:
 					# 1-M with auto FK
 					auto_fk.append((class_name, field_name, ref_name))
@@ -849,10 +847,10 @@ class Schema:
 					propagate=False)
 
 		# phase 8: apply custom tag constructors registered via register_tag
-		yaml = get_yaml()
+		y = get_yaml(Base)
 		for tag, yaml_type, constructor in self._custom_tags:
 			if constructor is not None:
-				yaml.Constructor.add_constructor(tag, constructor)
+				y.Constructor.add_constructor(tag, constructor)
 
 		# phase 9: return Base
 		return Base
@@ -860,8 +858,8 @@ class Schema:
 @dataclass_transform()
 class _TrussBaseMeta(type):
 	"""
-	Metaclass that auto-registers subclasses as table blueprints and
-	  lazily finalizes the SQLAlchemy base on attribute access.
+	Metaclass that auto-registers subclasses as table blueprints and lazily
+	finalizes the SQLAlchemy base on attribute access.
 	"""
 
 	def __init__(cls, name, bases, namespace):
@@ -875,7 +873,11 @@ class _TrussBaseMeta(type):
 			'_is_truss_lib_base' in b.__dict__ for b in bases)
 		if is_root:
 			table_order = namespace.get('_table_order', [])
-			cls._schema = Schema(table_order=table_order)
+			# create the YAML instance early so placeholder constructors
+			#   can be registered before finalization
+			from vineland.truss.truss import _make_isolated_yaml
+			cls._yaml = _make_isolated_yaml()
+			cls._schema = Schema(table_order=table_order, yaml=cls._yaml)
 			cls._real_base = None
 		else:
 			# table subclass — find the root, register as a blueprint,
@@ -920,11 +922,13 @@ class _TrussBaseMeta(type):
 					return model.from_yaml(constructor, node)
 				raise RuntimeError(
 					f"{_name} has no finalized model")
-			get_yaml().Constructor.add_constructor(
+			root._yaml.Constructor.add_constructor(
 				tag, _placeholder_constructor)
 
 	def _finalize(cls):
-		"""generate the real SQLAlchemy base from collected blueprints."""
+		"""
+		Generate the real SQLAlchemy base from collected blueprints.
+		"""
 		if cls._real_base is None:
 			cls._real_base = cls._schema.base()
 		return cls._real_base
@@ -979,16 +983,16 @@ def inspect_models(base):
 
 def truss_load(filename,base,use_lock=False):
 	"""
-	Supervised loading of truss objects. Validates the loaded document
-	against the schema and raises with a formatted error message when
-	there are missing or invalid keys.
+	Supervised loading of truss objects. Validates the loaded document against
+	the schema and raises with a formatted error message when there are missing
+	or invalid keys.
 	"""
 	opener = datastore if use_lock else open
-	yaml = get_yaml()
+	y = get_yaml(base)
 	yaml_validator = make_yaml_validator(base)
 	with opener(filename) as fp:
 		text = fp.read()
-	data = yaml.load(text)
+	data = y.load(text)
 	data_raw = yaml_validator.load(text)
 	catalog = CatalogYAML(raw=data_raw,alt=data)
 	errors = collect_errors(catalog,base,raw=data_raw)
@@ -1006,12 +1010,12 @@ def truss_load(filename,base,use_lock=False):
 def truss_loads(text,base):
 	"""
 	Supervised loading of truss objects from a YAML string. Validates the
-	document against the schema and raises with a formatted error message
-	when there are missing or invalid keys.
+	document against the schema and raises with a formatted error message when
+	there are missing or invalid keys.
 	"""
-	yaml = get_yaml()
+	y = get_yaml(base)
 	yaml_validator = make_yaml_validator(base)
-	data = yaml.load(text)
+	data = y.load(text)
 	data_raw = yaml_validator.load(text)
 	catalog = CatalogYAML(raw=data_raw,alt=data)
 	errors = collect_errors(catalog,base,raw=data_raw)

@@ -8,14 +8,13 @@ Wraps SQLAlchemy so that callers never touch sessions or engines directly.
 
 Usage::
 
-  from vineland.truss.db import TrussDB
-
-  with TrussDB(Base, config) as db:
-      db.upsert(
-          TrussStore(path='/tmp/sandbox', name='sandbox'),
-          parent=config,
-          field='store')
-      results = db.query(TrussStore).filter(name='sandbox')
+	from vineland.truss.db import TrussDB
+	with TrussDB(Base, config) as db:
+		db.upsert(
+			TrussStore(path='/tmp/sandbox', name='sandbox'),
+			parent=config,
+			field='store')
+		results = db.query(TrussStore).filter(name='sandbox')
 """
 
 import logging
@@ -25,11 +24,10 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-
 class TrussResult(list):
 	"""
-	List subclass returned by TrussQuery.filter with convenience
-	  accessors for common single-result patterns.
+	List subclass returned by TrussQuery.filter with convenience accessors for
+	common single-result patterns.
 	"""
 
 	def first(self):
@@ -47,7 +45,6 @@ class TrussResult(list):
 			raise ValueError(
 				f'expected exactly one result, got {len(self)}')
 		return self[0]
-
 
 class TrussQuery:
 	"""
@@ -70,11 +67,10 @@ class TrussQuery:
 		"""return the first row with no filter, or None."""
 		return self._session.query(self._cls).first()
 
-
 class TrussDB:
 	"""
 	Context manager that provides a high-level database interface
-	  over an in-memory SQLite engine.
+	over an in-memory SQLite engine.
 
 	Parameters
 	----------
@@ -110,9 +106,9 @@ class TrussDB:
 		"""
 		Insert or update an object using its _unique_fields metadata.
 
-		If a row matching the unique fields already exists, non-unique
-		  non-FK columns are updated in place. Otherwise the object is
-		  appended to getattr(parent, field).
+		If a row matching the unique fields already exists, non-unique non-FK
+		columns are updated in place. Otherwise the object is appended to 
+		getattr(parent, field).
 		"""
 		cls = type(obj)
 		unique_fields = getattr(cls, '_unique_fields', [])

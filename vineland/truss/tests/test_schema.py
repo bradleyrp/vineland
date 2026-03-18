@@ -2,12 +2,12 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Test for the raw SQLAlchemy schema using @truss_base.
+Test the raw SQLAlchemy schema using @truss_base.
 
-Both test schemas (raw and DSL) register classes into the same global
-__tables__ dict on TrussBaseRaw, so they cannot coexist in the same
-process. This file runs as a standalone script (via __main__ or via
-test_raw_schema which invokes it in a subprocess).
+Both test schemas (raw and DSL) register classes into the same global __tables__
+dict on TrussBaseRaw, so they cannot coexist in the same process. This file runs
+as a standalone script (via __main__ or via test_raw_schema which invokes it in
+a subprocess).
 """
 
 import logging
@@ -151,6 +151,9 @@ class Comment(Base):
 # TEST FUNCTIONS
 
 def test_database_operations():
+	"""
+	An example in-memory database interaction.
+	"""
 	make_truss_document(Base)
 	engine = create_engine('sqlite:///:memory:', echo=False)
 	Base.metadata.create_all(engine)
@@ -182,7 +185,7 @@ def test_database_operations():
 		assert result.article[0].title == "SQLAlchemy 2.0"
 
 def test_yaml_load():
-	yaml = get_yaml()
+	yaml = get_yaml(Base)
 	data = yaml.load(StringIO(example_data).read())
 	text = yaml_str(obj=data, yaml=yaml).strip('\n')
 	assert text, "yaml round-trip produced empty output"
@@ -193,7 +196,7 @@ def _run_all():
 		logger.info(f"running {fn.__name__}...")
 		fn()
 		logger.info(f"  PASS: {fn.__name__}")
-	logger.info("=== All tests passed ===")
+	logger.info("--- All tests passed ---")
 
 if __name__ == '__main__':
 	_run_all()

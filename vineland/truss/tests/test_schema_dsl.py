@@ -2,10 +2,10 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Test for the Schema DSL using the TrussBase format.
+Test for the schema DSL using the TrussBase format.
 
-Defines the same schema as tests/schema.py using the DSL and verifies
-structural equivalence with the hand-written version.
+Defines the same schema as tests/schema.py using the DSL and verifies structural 
+equivalence with the hand-written version.
 """
 
 import os
@@ -28,8 +28,9 @@ from vineland.truss.tests.settings import yaml_document_example as example_data
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# SCHEMA
-# DSL schema definition using the TrussBase format
+# pyright: reportGeneralTypeIssues=false
+
+### SCHEMA
 
 class Base(TrussBase):
 	_table_order = ['author', 'tag', 'article_tag']
@@ -43,10 +44,10 @@ class Article(Base):
 	title: Annotated[str, MaxLen(200)]
 	body: str
 	created_at: dt.datetime | None = None
-	author: "Author"  # pyright: ignore[reportGeneralTypeIssues]
-	media_file: list["MediaFile"]  # pyright: ignore[reportGeneralTypeIssues]
-	comment: list["Comment"]  # pyright: ignore[reportGeneralTypeIssues]
-	tag: list["Tag"]  # pyright: ignore[reportGeneralTypeIssues]
+	author: "Author"
+	media_file: list["MediaFile"]
+	comment: list["Comment"]
+	tag: list["Tag"]
 
 class Tag(Base):
 	name: Annotated[str, Unique, MaxLen(80)]
@@ -56,12 +57,12 @@ class MediaFile(Base):
 	filename: Annotated[str, MaxLen(200)]
 	mime_type: Annotated[str, MaxLen(50)] | None = None
 	uploaded_at: dt.datetime | None = None
-	article: "Article"  # pyright: ignore[reportGeneralTypeIssues]
+	article: "Article"
 
 class Comment(Base):
 	content: Annotated[str, MaxLen(500)]
 	created_at: dt.datetime | None = None
-	article: "Article"  # pyright: ignore[reportGeneralTypeIssues]
+	article: "Article"
 
 	# custom validator to demonstrate method pass-through
 	@validates('content')
@@ -70,7 +71,7 @@ class Comment(Base):
 			raise ValueError('content exceeds 500 characters')
 		return value
 
-# TEST FUNCTIONS
+### TESTS
 
 def test_tables_registered(dsl_base):
 	tables = dsl_base.__tables__
@@ -128,7 +129,7 @@ def test_relationships(dsl_base):
 			f"{table_name} rels={actual}, expected superset of {expected}"
 
 def test_yaml_load(dsl_base):
-	yaml_rt = get_yaml()
+	yaml_rt = get_yaml(dsl_base)
 	data = yaml_rt.load(StringIO(example_data).read())
 	assert hasattr(data, 'author'), "document missing 'author' attribute"
 	assert len(data.author) == 2, f"expected 2 authors, got {len(data.author)}"
@@ -149,7 +150,7 @@ def test_database_operations(dsl_base, in_memory_engine):
 
 def test_join_ref_resolution(dsl_base, in_memory_engine):
 	engine = in_memory_engine(dsl_base)
-	yaml_main = get_yaml()
+	yaml_main = get_yaml(dsl_base)
 	yaml_val = make_yaml_validator(dsl_base)
 	data_raw = yaml_val.load(example_data)
 	data = yaml_main.load(example_data)
@@ -200,13 +201,16 @@ def test_join_ref_resolution(dsl_base, in_memory_engine):
 		os.unlink(temp_fn)
 
 if __name__ == '__main__':
+
 	# trigger lazy finalization before make_truss_document so the DSL
 	#   wrapper resolves to a real SQLAlchemy DeclarativeBase
 	Base.__tables__  # noqa: B018
 	make_truss_document(Base)
 
 	class _Fixtures:
-		"""minimal stand-in for pytest fixtures when running standalone."""
+		"""
+		Minimal stand-in for pytest fixtures when running standalone.
+		"""
 		pass
 
 	fx = _Fixtures()
@@ -247,4 +251,4 @@ if __name__ == '__main__':
 		logger.info(f"running {fn.__name__}...")
 		fn(*args)
 		logger.info(f"  PASS: {fn.__name__}")
-	logger.info("=== All tests passed ===")
+	logger.info('--- all tests passed ---')

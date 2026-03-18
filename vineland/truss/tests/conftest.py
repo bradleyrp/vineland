@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
-# test_schema.py shares __tables__ with test_schema_dsl.py so it must
-#   run in a subprocess via test_raw_schema.py, not collected directly
-collect_ignore = ['test_schema.py']
-
 import pytest
 from sqlite3 import Connection as SQLite3Connection
 from sqlalchemy import create_engine, event
 from vineland.truss.truss import make_truss_document
+
+# test_schema.py and test_schema_decorator.py register YAML tags that
+#   conflict with test_schema_dsl.py, so they run in subprocesses
+collect_ignore = ['test_schema.py', 'test_schema_decorator.py', 'sandbox']
 
 @pytest.fixture(scope='session')
 def dsl_base():
@@ -21,6 +21,7 @@ def dsl_base():
 
 @pytest.fixture
 def in_memory_engine():
+	engines = []
 	def _factory(base):
 		engine = create_engine('sqlite:///:memory:', echo=False)
 		@event.listens_for(engine, 'connect')
@@ -30,5 +31,8 @@ def in_memory_engine():
 				cursor.execute('PRAGMA foreign_keys=ON;')
 				cursor.close()
 		base.metadata.create_all(engine)
+		engines.append(engine)
 		return engine
-	return _factory
+	yield _factory
+	for engine in engines:
+		engine.dispose()

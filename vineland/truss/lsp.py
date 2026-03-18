@@ -6,11 +6,9 @@ import os
 import re
 import sys
 import json
-import shutil
 import logging
 import warnings
 import importlib
-import importlib.util
 from typing import Any
 from pathlib import Path
 from pygls.lsp.server import LanguageServer
@@ -32,9 +30,6 @@ from pygls.exceptions import PyglsError, JsonRpcException
 from typing import Union
 import traceback
 
-# note this feature was written by the author, then poached by via anthropic
-#   opus 4.6 via claude code into validate.py and then slightly refined
-
 ### SETTINGS
 
 debug_yaml_keys_annotation = False
@@ -46,15 +41,6 @@ dev_row_completions = False
 logger = logging.getLogger(__name__)
 
 ### CLI
-
-def get_sandbox():
-	"""
-	Define the sandbox location
-	"""
-	sandbox_dn = os.path.join(os.path.dirname(__file__),'test','sandbox')
-	if not os.path.isdir(sandbox_dn):
-		os.makedirs(sandbox_dn)
-	return sandbox_dn
 
 def get_truss_target(target):
 	"""
@@ -97,8 +83,8 @@ def lsp_start(*,target_ask,filename=None,debug_mode=False):
 def lsp_validate(*,target,filename,debug_mode=False):
 	"""
 	Validate a YAML file against a truss schema from the command line.
-	Runs the same validation pipeline as the LSP server and prints
-	diagnostics to the terminal.
+	Runs the same validation pipeline as the LSP server and prints diagnostics
+	to the terminal.
 	"""
 	from vineland.truss.validate import CatalogYAML
 	from vineland.truss.validate import collect_errors
@@ -136,46 +122,6 @@ def lsp_validate(*,target,filename,debug_mode=False):
 				print(f'  (path: {path_str}{key_str}):\n    {item["detail"]}')
 	if not errors and not validate_err:
 		print('no errors')
-
-def lsp_test(*,target_ask=None,target_fn=None,debug_mode=False):
-	"""
-	Independent test of the LSP server with mock data.
-	"""
-	logger.setLevel(logging.DEBUG)
-
-	if (target_ask is None) != (target_fn is None):
-		raise AssertionError('target_ask and target_fn must be set together')
-	elif target_ask is None and target_fn is None:
-		schema_fn = Path(
-			os.path.join(os.path.dirname(__file__),'test','schema.py'))
-		target_fn = Path(
-			os.path.join(get_sandbox(),'data.yaml'))
-		mod = import_remote(name='schema',path=schema_fn)
-		# note that you can test a sequence of yaml files to simulate changes to
-		#   a file under an LSP by invoking parse below
-		path = get_sandbox()
-		# link the schema and copy the data
-		shutil.copy2(schema_fn,path)
-		target_fn = Path(
-			os.path.join(get_sandbox(),'data.yaml'))
-		with open(target_fn,'w') as fp:
-			fp.write(mod.example_data)
-		# build the sandbox inside our code
-		make_sandbox(path=get_sandbox())
-	elif target_ask is not None and target_fn is not None:
-		raise NotImplementedError(
-			'testing with external files is not ready, however you can use '
-			'`vv truss lsp init` and `vv truss lsp sandbox` to test on your '
-			'own files elsewhere')
-	else:
-		raise AssertionError
-
-	logger.debug(__name__+':test:starting')
-	logger_serializer = logging.getLogger('sqlalchemy_serializer')
-	logger_serializer.setLevel(logger.level)
-	make_server(debug_mode=debug_mode,target=schema_fn)
-	server.parse(  # pyright: ignore[reportAttributeAccessIssue]
-		MockLSPServerDocument(target_fn))
 
 ### UTILITIES
 
@@ -220,13 +166,13 @@ def bulk_insert_isolated(session, objs):
 
 def refine_db_error(err,catalog_y):
 	"""
-	Try to narrow a database error to the specific nested object and key
-	that caused it, rather than reporting on the top-level parent. Parses
-	constraint error messages of the form "table.column" and searches the
-	catalog subtree for the offending object.
-
-	Returns (path, key) where path is the refined catalog path and key is
-	the column name (or None if we cannot refine).
+	Narrow the database error to the object.
+	Try to narrow a database error to the specific nested object and key that
+	caused it, rather than reporting on the top-level parent. Parses constraint
+	error messages of the form "table.column" and searches the catalog subtree
+	for the offending object.
+	Returns (path, key) where path is the refined catalog path and key is the
+	column name (or None if we cannot refine).
 	"""
 	parent_path = err['path']
 	detail = str(getattr(err['error'],'orig',err['error']))
@@ -262,8 +208,10 @@ def refine_db_error(err,catalog_y):
 	return parent_path, None
 
 def _collect_values(data, table_key, nk):
-	"""recursively collect natural key values from raw YAML data for a
-	  given table key. handles nested tables (e.g. articles under authors)."""
+	"""
+	Recursively collect natural key values from raw YAML data for a given table
+	key. handles nested tables (e.g. articles under authors).
+	"""
 	found = []
 	if isinstance(data, dict):
 		for k, v in data.items():
@@ -281,9 +229,11 @@ def _collect_values(data, table_key, nk):
 	return found
 
 def _find_parent_table(data, cursor_line):
-	"""find the table containing the cursor by walking the structured YAML
-	  data and checking ruamel.yaml line positions. returns the table key
-	  (e.g. 'article_tag') or None."""
+	"""
+	Find the table containing the cursor by walking the structured YAML data and
+	checking ruamel.yaml line positions. returns the table key (e.g.
+	'article_tag') or None.
+	"""
 	# collect (start_line, table_key) for every entry in the document
 	entries = []
 	_collect_entry_lines(data, entries)
@@ -298,8 +248,10 @@ def _find_parent_table(data, cursor_line):
 	return parent
 
 def _collect_entry_lines(data, out, parent_key=None):
-	"""walk the YAML structure and collect (line, table_key) pairs for
-	  every dict entry found under a list."""
+	"""
+	Walk the YAML structure and collect (line, table_key) pairs for every dict
+	entry found under a list.
+	"""
 	if isinstance(data, dict):
 		for k, v in data.items():
 			if isinstance(v, list):
@@ -359,7 +311,7 @@ class LSPState:
 		make_truss_document(self.base)
 		# after we get truss objects we build YAML instances
 		from vineland.truss.truss import get_yaml
-		self.yaml = get_yaml()
+		self.yaml = get_yaml(self.base)
 		self.yaml_validator = make_yaml_validator(self.base)
 
 	def get_tables(self):
@@ -407,6 +359,10 @@ class LSPState:
 			self.index[key]['template'] = text_out
 
 	def get_engine(self):
+		"""
+		Get an in-memory engine for database validation.
+		"""
+
 		# dev: set a file which can be useful for dumping the data during
 		#   development or debugging, to inspect the database
 		if self.debug_mode:
@@ -443,6 +399,9 @@ class LSPState:
 		self.base.metadata.create_all(self.engine)
 
 	def update_database(self,catalog_y):
+		"""
+		Update the database to validate individual objects.
+		"""
 
 		# on subsequent execution, we expunge the database. note that this pairs
 		#   with the code that runs above which also removes the weakref in each
@@ -518,7 +477,7 @@ class LSPState:
 						detail=exc._sql_message(),))
 
 		# previously filtered subsequent errors but now we implemented a
-		#   rollback strategy instead
+		#   rollback strategy instead:
 		#     getattr(i['error'],'code',None) != '7s2a'
 		logger.debug(f'added: {added}')
 		if failed:
@@ -528,6 +487,9 @@ class LSPState:
 		return validate_err
 
 	def audit_database(self):
+		"""
+		Dump the database to YAML for inspection.
+		"""
 		with Session(self.engine,expire_on_commit=False):
 			doc = self.base.tables['document']
 			# dump to yaml for review
@@ -604,7 +566,7 @@ class PullDiagnosticServer(LanguageServer):
 		self.data_raw = None
 		logger.debug('building PullDiagnosticServer done')
 
-	def report_server_error(  # pyright: ignore[reportIncompatibleMethodOverride]  # noqa: E501
+	def report_server_error(  # pyright: ignore[reportIncompatibleMethodOverride]
 		self, error: Exception,
 		source: Union[PyglsError, JsonRpcException]):
 		# report full traceback to the LSP log panel in Sublime
@@ -975,15 +937,12 @@ def completions_bare(  # noqa: C901
 	return []
 
 ### SANDBOX
-### save a document for editing with an LSP
 
 def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	"""
 	Create a folder with a Sublime Text sandbox for working with a YAML file.
+	Uses relative paths so the directory is relocatable.
 	"""
-	# dev: config is not used here because we are supplying a path. we might
-	#   want to make a centralized handler for name vs path that checks the
-	#   store
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
 		raise Exception(f'cannot find {path_script}')
@@ -999,18 +958,53 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	# all tables are marked as the mapping type
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [
 		f'{v.yaml_tag} mapping' for v in Base.tables.values()]
-	python_fn_rel = os.path.relpath(sys.executable,path)
-	vv_rel = os.path.join(os.path.dirname(python_fn_rel),'vv')
+	# use the absolute path for vv since it is external to the project.
+	#   if the venv moves, regenerate with `vv truss lsp sandbox`
+	vv_abs = os.path.join(os.path.dirname(sys.executable),'vv')
+	# use a relative path for the schema target so the directory is
+	#   relocatable without editing the sublime-project file
+	schema_rel = os.path.join('.',schema_file)
 	project['settings']['LSP']['custom-lsp']['command'] = [
-		vv_rel,"truss","lsp","start","-t",path_script]
-	import vineland.truss.lsp
-	lsp_fn_rel = os.path.relpath(vineland.truss.lsp.__file__,path)
-	cmd = ' '.join([python_fn_rel, lsp_fn_rel,
-		# this connects the target to the LSP
-		'start', '-t', path_script],)
+		vv_abs,"truss","lsp","start","-t",schema_rel]
+	cmd = ' '.join([vv_abs, 'truss', 'lsp', 'start', '-t', schema_rel])
 	with open(project_fn_abs,'w') as fp:
 		fp.write(json.dumps(project,indent='\t'))
-	dn_rel = os.path.relpath(path,os.getcwd())
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)
-	logger.info(f'test the server manually first from {dn_rel}: {cmd}')
+	logger.info(f'sandbox ready at {path}')
+	logger.info(f'manual test: cd {path} && {cmd}')
+
+def lsp_demo(*, path=None):
+	"""
+	Create a self-contained demo of the truss LSP for Sublime Text.
+	Copies the DSL test schema and example data into a directory, then generates
+	a sublime-project and makefile. all paths are relative so the directory can
+	be moved freely.
+	"""
+	import shutil
+	import tempfile
+	from vineland.truss.tests.settings import yaml_document_example
+	if path is None:
+		path = tempfile.mkdtemp(prefix='truss-demo-')
+	else:
+		path = str(path)
+		os.makedirs(path, exist_ok=True)
+	# copy the DSL test schema as the demo schema
+	schema_src = os.path.join(
+		os.path.dirname(__file__), 'tests', 'test_schema_dsl.py')
+	schema_fn = os.path.join(path, 'schema.py')
+	shutil.copy2(schema_src, schema_fn)
+	# write the example data
+	data_fn = os.path.join(path, 'data.yaml')
+	with open(data_fn, 'w') as fp:
+		fp.write(yaml_document_example)
+	# generate the sublime-project and makefile
+	make_sandbox(path=path)
+	# print instructions using ROOT so the user can substitute a new path
+	print(f'# STATUS vineland.truss LSP demo created at: {path}')
+	print(f'# USAGE paths are relative')
+	print(f'# USAGE open in sublime text')
+	print(f'ROOT={path}')
+	print(f'make -C $ROOT subl')
+	print(f'# USAGE validate from command line')
+	print('vv truss lsp validate -t $ROOT/schema.py -f $ROOT/data.yaml')

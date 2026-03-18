@@ -5,9 +5,10 @@
 Pre-processor for raw YAML documents.
 
 Converts raw (human-authored) YAML into mature truss-compatible documents:
-  1. Resolves string references (e.g. blocks: [bcc1c8c]) to object refs
-  2. Expands plain lists to dedicated table objects (e.g. tags → Tag objects)
-  3. Optionally serializes to YAML with anchors/aliases
+
+1. Resolves string references (e.g. `blocks: [bcc1c8c]`) to object refs
+2. Expands plain lists to dedicated table objects (e.g. tags → Tag objects)
+3. Optionally serializes to YAML with anchors/aliases
 """
 
 import json
@@ -15,10 +16,11 @@ from io import StringIO
 
 from vineland.truss.truss import get_yaml
 
-
 def resolve_join_refs(session, Base):
-	"""resolve string references in join table entries to FK integer IDs.
-	  must be called after parent objects are inserted into the session."""
+	"""
+	Resolve string references in join table entries to FK integer IDs.
+	Must be called after parent objects are inserted into the session.
+	"""
 	from vineland.truss.truss import get_natural_key
 	errors = []
 	for table_name, cls in Base.__tables__.items():
@@ -126,7 +128,6 @@ def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
 
 	return [doc for doc in raw_docs if doc is not None]
 
-
 def expand_plain_lists(data, Base, *, expansions=None):
 	"""
 	Expand plain list fields into dedicated table objects.
@@ -180,9 +181,9 @@ def to_mature_yaml(raw_docs, Base, *, ref_key='t') -> str:
 	Returns:
 		YAML string with anchors and aliases
 	"""
-	yaml = get_yaml()
+	y = get_yaml(Base)
 	mature = resolve_refs(raw_docs, Base, ref_key=ref_key)
 
 	stream = StringIO()
-	yaml.dump_all(mature, stream)
+	y.dump_all(mature, stream)
 	return stream.getvalue()

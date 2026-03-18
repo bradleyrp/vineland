@@ -72,11 +72,11 @@ def get_load_context():
 
 logger = logging.getLogger(__name__)
 
-def _ensure_path_representer():
+def _ensure_path_representer(base=None):
 	"""
 	Register a YAML representer for Path objects (once).
 	"""
-	yaml = get_yaml()
+	yaml = get_yaml(base)
 	if getattr(yaml, '_path_representer_registered', False):
 		return
 	def _represent_path(representer, data):
@@ -105,7 +105,7 @@ def load_settings(app_name, base):
 	# trigger finalization so YAML tags are registered
 	if hasattr(base, '_finalize'):
 		base._finalize()
-	yaml = get_yaml()
+	yaml = get_yaml(base)
 	with open(config_fn) as fp:
 		return yaml.load(fp.read())
 
@@ -117,8 +117,8 @@ def save_settings(app_name, base, instance):
 	# trigger finalization so YAML tags are registered
 	if hasattr(base, '_finalize'):
 		base._finalize()
-	_ensure_path_representer()
-	yaml = get_yaml()
+	_ensure_path_representer(base)
+	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
 		yaml.dump(instance, fp)
 
@@ -198,7 +198,9 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	return model(**merged)
 
 def _get_fields(model):
-	"""Get field names from a model's columns (excluding id and type)."""
+	"""
+	Get field names from a model's columns (excluding id and type).
+	"""
 	try:
 		from sqlalchemy import inspect as sa_inspect
 		mapper = sa_inspect(model)
