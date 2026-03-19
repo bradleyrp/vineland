@@ -42,6 +42,8 @@ subl: $(NAME).sublime-workspace
 	subl -n $(NAME).sublime-project
 hx:
 	hx data.yaml
+nvim:
+	nvim -u nvim-lsp.lua data.yaml
 """
 
 # helix per-project LSP configuration template
@@ -54,6 +56,36 @@ language-servers = ["yaml-language-server", "truss-lsp"]
 [language-server.truss-lsp]
 command = "{vv_abs}"
 args = ["truss", "lsp", "start", "-t", "{schema_rel}"]
+"""
+
+# neovim minimal init for LSP without plugins
+# launches truss-lsp on yaml files via vim.lsp.start (neovim 0.11+)
+nvim_init_lua = """\
+vim.api.nvim_create_autocmd('FileType', {{
+  pattern = 'yaml',
+  callback = function()
+    vim.lsp.start({{
+      name = 'truss-lsp',
+      cmd = {{ '{vv_abs}', 'truss', 'lsp', 'start', '-t', '{schema_rel}' }},
+      root_dir = vim.fn.getcwd(),
+    }})
+  end,
+}})
+-- enable completion once the LSP client attaches
+vim.api.nvim_create_autocmd('LspAttach', {{
+  callback = function(ev)
+    vim.lsp.completion.enable(true, ev.data.client_id, ev.buf, {{ autotrigger = true }})
+  end,
+}})
+-- confirm completion with Enter when the popup menu is visible
+local function t(s) return vim.api.nvim_replace_termcodes(s, true, true, true) end
+vim.keymap.set('i', '<CR>', function()
+  return vim.fn.pumvisible() == 1 and t('<C-y>') or t('<CR>')
+end, {{ expr = true }})
+-- diagnostic keybindings
+vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' }})
+vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
+vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
 """
 
 # FEATURE layered config system

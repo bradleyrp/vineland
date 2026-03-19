@@ -304,18 +304,19 @@ The same validation pipeline is available without the LSP via `vv truss lsp vali
 
 ## LSP sandbox
 
-The truss module includes an LSP server for validating YAML documents in Sublime Text and Helix. The `demo` command creates a self-contained directory with a schema, example data, and editor configurations:
+The truss module includes an LSP server for validating YAML documents in Sublime Text, Helix, and Neovim. The `demo` command creates a self-contained directory with a schema, example data, and editor configurations:
 
 ``` bash
 vv truss lsp demo
 ```
 
-This creates a temporary directory with `schema.py`, `data.yaml`, a `.sublime-project`, a `.helix/languages.toml`, and a `makefile`. To open in an editor:
+This creates a temporary directory with `schema.py`, `data.yaml`, editor configs (`.sublime-project`, `.helix/languages.toml`, `nvim-lsp.lua`), and a `makefile`. To open in an editor:
 
 ``` bash
 cd <demo_path>
 make subl   # sublime text
 make hx     # helix
+make nvim   # neovim
 ```
 
 To create the demo at a specific location instead of a temp directory:

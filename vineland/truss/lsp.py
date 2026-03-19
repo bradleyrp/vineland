@@ -25,6 +25,7 @@ from vineland.truss.validate import collect_errors
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
 from vineland.truss.settings import helix_languages_toml
+from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland import import_remote
 from pygls.exceptions import PyglsError, JsonRpcException
@@ -357,6 +358,14 @@ class LSPState:
 				continue
 			text_out = string_stream.getvalue()
 			string_stream.close()
+			# for join tables, replace FK column names with base names
+			#   so the template shows e.g. `article:` instead of
+			#   `article_id:`
+			fk_targets = getattr(item, '_fk_targets', {})
+			if fk_targets:
+				for base_name, (fk_col, _) in fk_targets.items():
+					text_out = text_out.replace(
+						f'  {fk_col}:', f'  {base_name}:')
 			self.index[key]['template'] = text_out
 
 	def get_engine(self):
@@ -551,7 +560,7 @@ def make_server(target,**kwargs):
 			workspace_diagnostic_bare)
 	completions = server.feature(
 		types.TEXT_DOCUMENT_COMPLETION,
-		types.CompletionOptions(trigger_characters=['!', ':']),)(
+		types.CompletionOptions(trigger_characters=['!', ':', ' ']),)(
 			completions_bare)
 
 ### LSP PULL SERVER
@@ -873,9 +882,10 @@ def completions_bare(  # noqa: C901
 	# FEATURE: value completions for join table FK references
 	# when the user types e.g. `article: ` on a join table row, offer
 	#   completions from the natural key values of the target table
-	stripped = current_line.strip()
-	if stripped.endswith(':') and not stripped.startswith('-'):
-		field_name = stripped[:-1].strip()
+	trimmed = current_line.rstrip('\n')
+	if trimmed.rstrip().endswith(':') and trimmed.endswith(' ') \
+		and not trimmed.lstrip().startswith('-'):
+		field_name = trimmed.rstrip().rstrip(':').strip()
 		if field_name.isidentifier():
 			logger.debug(f'value completions: field_name={field_name}')
 			# find the parent table from the structured YAML data
@@ -913,14 +923,6 @@ def completions_bare(  # noqa: C901
 								f'value completions: collected '
 								f'{len(values)} values for '
 								f'{target_table}.{nk}')
-							# edit range covers the colon onward so the
-							#   result is `field: value` with a space
-							indent = len(current_line) - len(
-								current_line.lstrip())
-							colon_char = indent + len(field_name)
-							edit_start = types.Position(
-								line=params.position.line,
-								character=colon_char)
 							seen = set()
 							items = []
 							for val in values:
@@ -928,14 +930,11 @@ def completions_bare(  # noqa: C901
 									seen.add(val)
 									items.append(types.CompletionItem(
 										label=val,
-										text_edit=types.TextEdit(
-											range=types.Range(
-												start=edit_start,
-												end=params.position),
-											new_text=f': {val}'),
+										insert_text=val,
+										filter_text=val,
 										kind=(
 											types.CompletionItemKind
-											.Constructor),
+											.Value),
 										insert_text_format=(
 											types.InsertTextFormat
 											.PlainText)))
@@ -986,6 +985,10 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(os.path.join(helix_dn,'languages.toml'),'w') as fp:
 		fp.write(helix_languages_toml.format(
 			vv_abs=vv_abs,schema_rel=schema_rel))
+	# neovim minimal init
+	with open(os.path.join(path,'nvim-lsp.lua'),'w') as fp:
+		fp.write(nvim_init_lua.format(
+			vv_abs=vv_abs,schema_rel=schema_rel))
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)
 	logger.info(f'sandbox ready at {path}')
@@ -993,10 +996,10 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 
 def lsp_demo(*, path=None):
 	"""
-	Create a self-contained demo of the truss LSP for Sublime Text and Helix.
+	Create a self-contained demo of the truss LSP.
 	Copies the DSL test schema and example data into a directory, then
-	generates editor configs and a makefile. All paths are relative so the
-	directory can be moved freely.
+	generates configs for Sublime Text, Helix, and Neovim, plus a makefile.
+	All paths are relative so the directory can be moved freely.
 	"""
 	import shutil
 	import tempfile
@@ -1020,10 +1023,9 @@ def lsp_demo(*, path=None):
 	# print instructions using ROOT so the user can substitute a new path
 	print(f'# STATUS vineland.truss LSP demo created at: {path}')
 	print(f'# USAGE paths are relative')
-	print(f'ROOT={path}')
-	print(f'# USAGE open in sublime text')
-	print(f'make -C $ROOT subl')
-	print(f'# USAGE open in helix')
-	print(f'make -C $ROOT hx')
 	print(f'# USAGE validate from command line')
 	print('vv truss lsp validate -t $ROOT/schema.py -f $ROOT/data.yaml')
+	print(f'ROOT={path}')
+	print(f'make -C $ROOT nvim')
+	print(f'make -C $ROOT subl')
+	print(f'make -C $ROOT hx')
