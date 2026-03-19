@@ -86,6 +86,8 @@ end, {{ expr = true }})
 vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' }})
 vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
 vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
+-- always show the error margin so text does not shift when they change
+vim.opt.signcolumn = "yes"
 """
 
 # FEATURE layered config system
