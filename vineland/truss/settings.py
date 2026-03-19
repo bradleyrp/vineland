@@ -10,17 +10,22 @@ from vineland.truss.truss import get_yaml
 # truss configuration for sublime project to implement LSP
 subl_conf_def = {
 	'folders': [{'path': '.'}],
-	'settings': {'LSP': {'LSP-yaml': {
-		'enabled': True,
-		'disabled_capabilities': {
-			'completionProvider': True,},
-		'settings': {
-			'yaml.completion': True,
-			'yaml.validate': True,},
-		'selector': 'source.yaml',},
-		'custom-lsp': {
+	'settings': {
+		'inhibit_word_completions': True,
+		'auto_complete_selector': '-',
+		'auto_complete_triggers': [
+			{'selector': 'source.yaml', 'characters': '! '}],
+		'LSP': {'LSP-yaml': {
 			'enabled': True,
-			'selector': 'source.yaml'}}}}
+			'disabled_capabilities': {
+				'completionProvider': True,},
+			'settings': {
+				'yaml.completion': True,
+				'yaml.validate': True,},
+			'selector': 'source.yaml',},
+			'custom-lsp': {
+				'enabled': True,
+				'selector': 'source.yaml'}}}}
 
 # makefile for an LSP sandbox
 makefile_s = """\
@@ -56,6 +61,9 @@ language-servers = ["yaml-language-server", "truss-lsp"]
 [language-server.truss-lsp]
 command = "{vv_abs}"
 args = ["truss", "lsp", "start", "-t", "{schema_rel}"]
+
+[language-server.yaml-language-server.config.yaml]
+schemas = {{ "./.truss-schema.json" = "*.yaml" }}
 """
 
 # neovim minimal init for LSP without plugins
@@ -67,6 +75,49 @@ vim.api.nvim_create_autocmd('FileType', {{
     vim.lsp.start({{
       name = 'truss-lsp',
       cmd = {{ '{vv_abs}', 'truss', 'lsp', 'start', '-t', '{schema_rel}' }},
+      root_dir = vim.fn.getcwd(),
+    }})
+    vim.lsp.start({{
+      name = 'yamlls',
+      cmd = {{ 'yaml-language-server', '--stdio' }},
+      root_dir = vim.fn.getcwd(),
+      settings = {{
+        yaml = {{
+          schemas = {{ ['./.truss-schema.json'] = '*.yaml' }},
+          customTags = {custom_tags_lua},
+        }},
+      }},
+    }})
+  end,
+}})
+-- enable completion once an LSP client attaches
+vim.api.nvim_create_autocmd('LspAttach', {{
+  callback = function(ev)
+    vim.lsp.completion.enable(true, ev.data.client_id, ev.buf, {{ autotrigger = true }})
+  end,
+}})
+-- confirm completion with Enter when the popup menu is visible
+local function t(s) return vim.api.nvim_replace_termcodes(s, true, true, true) end
+vim.keymap.set('i', '<CR>', function()
+  return vim.fn.pumvisible() == 1 and t('<C-y>') or t('<CR>')
+end, {{ expr = true }})
+-- diagnostic keybindings
+vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' }})
+vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
+vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
+-- always show the error margin so text does not shift when they change
+vim.opt.signcolumn = "yes"
+"""
+
+# neovim minimal init for LSP without plugins
+# launches truss-lsp on yaml files via vim.lsp.start (neovim 0.11+)
+nvim_init_lua = """\
+vim.api.nvim_create_autocmd('FileType', {{
+  pattern = 'yaml',
+  callback = function()
+    vim.lsp.start({{
+      name = 'truss-lsp',
+      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '{schema_rel}' 2>/tmp/truss-lsp.log" }},
       root_dir = vim.fn.getcwd(),
     }})
   end,
@@ -88,6 +139,39 @@ vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnost
 vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
 -- always show the error margin so text does not shift when they change
 vim.opt.signcolumn = "yes"
+-- do not auto-select the first completion item
+vim.opt.completeopt = {{ 'menuone', 'noselect', 'popup' }}
+-- show LSP progress messages in the command line
+vim.api.nvim_create_autocmd('LspProgress', {{
+  callback = function(ev)
+    local data = ev.data
+    if data and data.params and data.params.value then
+      local val = data.params.value
+      local msg = val.message or val.title or ''
+      if val.kind == 'end' then
+        vim.cmd('echo ""')
+      else
+        vim.cmd('redraw')
+        print(msg)
+      end
+    end
+  end,
+}})
+-- statusline with LSP name and diagnostic counts
+vim.opt.statusline = "%f %m%= %{{v:lua.truss_status()}} %l:%c"
+function truss_status()
+  local clients = vim.lsp.get_clients({{ bufnr = 0 }})
+  if #clients == 0 then return '' end
+  local names = {{}}
+  for _, c in ipairs(clients) do names[#names+1] = c.name end
+  local e = #vim.diagnostic.get(0, {{ severity = vim.diagnostic.severity.ERROR }})
+  local w = #vim.diagnostic.get(0, {{ severity = vim.diagnostic.severity.WARN }})
+  local parts = table.concat(names, ',')
+  if e > 0 then parts = parts .. ' E:' .. e end
+  if w > 0 then parts = parts .. ' W:' .. w end
+  if e == 0 and w == 0 then parts = parts .. ' ok' end
+  return '[' .. parts .. ']'
+end
 """
 
 # FEATURE layered config system

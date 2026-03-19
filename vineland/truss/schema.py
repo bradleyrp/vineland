@@ -75,12 +75,22 @@ class MaxLen:
 		self.length = length
 
 class RefList:
-	"""Marker: field contains string references to another table's column.
+	"""
+	Marker: field contains string references to another table's column.
 	In raw YAML, this is a list[str]. The pre-processor resolves these
-	to proper object references in the mature document."""
+	to proper object references in the mature document.
+	"""
 	__slots__ = ('key_field',)
 	def __init__(self, key_field: str):
 		self.key_field = key_field  # e.g. "t" for Task.t
+
+class Desc:
+	"""
+	Marker: carries a human-readable description for JSON Schema.
+	"""
+	__slots__ = ('text',)
+	def __init__(self, text: str):
+		self.text = text
 
 # type mapping
 

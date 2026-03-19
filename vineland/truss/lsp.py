@@ -37,6 +37,7 @@ import traceback
 debug_yaml_keys_annotation = False
 debug_database_dump = False
 dev_row_completions = False
+report_schema_keys = True
 
 ### GLOBALS
 
@@ -230,6 +231,36 @@ def _collect_values(data, table_key, nk):
 			found.extend(_collect_values(entry, table_key, nk))
 	return found
 
+def _find_root_cause(data):
+	"""
+	Dig through nested data from a failed construction to find the innermost
+	placeholder with a useful error message. Returns the error string or None.
+	"""
+	from vineland.truss.truss import YAMLAlchemyPlaceHolder
+	if isinstance(data, dict):
+		for v in data.values():
+			if isinstance(v, YAMLAlchemyPlaceHolder):
+				exc = getattr(v, '_exception_report', None)
+				if exc:
+					inner = _find_root_cause(exc['data'])
+					if inner:
+						return inner
+					msg = str(exc['exception'])
+					if '_sa_instance_state' not in msg:
+						return msg
+			elif isinstance(v, list):
+				for item in v:
+					if isinstance(item, YAMLAlchemyPlaceHolder):
+						exc = getattr(item, '_exception_report', None)
+						if exc:
+							inner = _find_root_cause(exc['data'])
+							if inner:
+								return inner
+							msg = str(exc['exception'])
+							if '_sa_instance_state' not in msg:
+								return msg
+	return None
+
 def _find_parent_table(data, cursor_line):
 	"""
 	Find the table containing the cursor by walking the structured YAML data and
@@ -358,14 +389,12 @@ class LSPState:
 				continue
 			text_out = string_stream.getvalue()
 			string_stream.close()
-			# for join tables, replace FK column names with base names
-			#   so the template shows e.g. `article:` instead of
-			#   `article_id:`
+			# replace FK column names with base names so the template
+			#   shows e.g. `article:` instead of `article_id:`
 			fk_targets = getattr(item, '_fk_targets', {})
-			if fk_targets:
-				for base_name, (fk_col, _) in fk_targets.items():
-					text_out = text_out.replace(
-						f'  {fk_col}:', f'  {base_name}:')
+			for base_name, (fk_col, _) in fk_targets.items():
+				text_out = text_out.replace(
+					f'  {fk_col}:', f'  {base_name}:')
 			self.index[key]['template'] = text_out
 
 	def get_engine(self):
@@ -455,14 +484,20 @@ class LSPState:
 				session=session,objs=heap_regular)
 			for item, exc in failed:
 				path = heap_items_r[item]
+				detail = getattr(exc, '_sql_message', lambda: str(exc))()
+				# refine placeholder errors into user-facing messages
+				if 'YAMLAlchemyPlaceHolder' in detail:
+					detail = (
+						'a nested object failed to construct '
+						'(check for typos or missing fields)')
 				validate_err.append(dict(
 					path=path,
 					item=item,
 					error=exc,
-					detail=exc._sql_message(),))
+					detail=detail,))
 			# resolve string references in join table entries now that
 			#   parent objects have IDs
-			if heap_join and not failed:
+			if heap_join:
 				from vineland.truss.preprocess import resolve_join_refs
 				ref_errors = resolve_join_refs(session, self.base)
 				for ref_err in ref_errors:
@@ -473,18 +508,21 @@ class LSPState:
 						item=inst,
 						error=Exception(ref_err['message']),
 						detail=ref_err['message'],))
-			# insert join table items
-			if heap_join and not validate_err:
+			# insert join table items independently so each constraint
+			#   violation is reported even when regular items also fail
+			if heap_join:
 				added_j, failed_j = bulk_insert_isolated(
 					session=session, objs=heap_join)
 				added.extend(added_j)
 				for item, exc in failed_j:
 					path = heap_items_r[item]
+					detail = getattr(
+						exc, '_sql_message', lambda: str(exc))()
 					validate_err.append(dict(
 						path=path,
 						item=item,
 						error=exc,
-						detail=exc._sql_message(),))
+						detail=detail,))
 
 		# previously filtered subsequent errors but now we implemented a
 		#   rollback strategy instead:
@@ -672,19 +710,31 @@ class PullDiagnosticServer(LanguageServer):
 		# STEP 1: check the schema by checking for missing or extra keys
 		#   uses the shared validation logic from validate.py
 		errs = collect_errors(catalog_y,self.state.base)
+		reported_ids = set()
 		for err in errs:
+			# skip if we already reported this placeholder object
+			exc = err.get('exception')
+			if exc:
+				obj_id = id(exc.get('data'))
+				if obj_id in reported_ids:
+					continue
+				reported_ids.add(obj_id)
 			path = err['path']
 			keys_miss = err['missing']
 			keys_extra = err['extra']
 			logger.debug(dict(
 				keys_miss=keys_miss,
 				keys_extra=keys_extra,))
-			if keys_miss:
+			# report missing and invalid key errors only when
+			#   report_schema_keys is set; otherwise JSON Schema handles
+			#   these via LSP-yaml with better messages
+			if report_schema_keys and keys_miss:
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
-						message='\n'.join([
-							f'missing key: {k}' for k in keys_miss]),
+						message='\n'.join(
+							f'missing key: {k}'
+							for k in sorted(keys_miss)),
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
@@ -693,25 +743,36 @@ class PullDiagnosticServer(LanguageServer):
 							end=types.Position(
 								line=kk,
 								character=ll))))
-			for key in keys_extra:
-				ii,jj,kk,ll = catalog_y.get_item_key_pos(path,key)
-				diagnostics.append(
-					types.Diagnostic(
-						message=f'invalid key: {key}',
-						severity=types.DiagnosticSeverity.Error,
-						range=types.Range(
-							start=types.Position(
-								line=ii,
-								character=jj),
-							end=types.Position(
-								line=kk,
-								character=ll))))
-			# report construction errors that are not key-level issues
+			if report_schema_keys and keys_extra:
+				for k in sorted(keys_extra):
+					try:
+						kl,kc = catalog_y.get_item_key_pos(path,k)[:2]
+						line_text = catalog_y.lines[kl]
+					except (KeyError, IndexError):
+						kl,kc = catalog_y.get_item_pos(path)[:2]
+						line_text = catalog_y.lines[kl]
+					diagnostics.append(
+						types.Diagnostic(
+							message=f'invalid key: {k}',
+							severity=types.DiagnosticSeverity.Error,
+							range=types.Range(
+								start=types.Position(
+									line=kl,
+									character=kc),
+								end=types.Position(
+									line=kl,
+									character=len(line_text.rstrip('\n'))))))
+			# skip cascade errors where the only problem is a nested
+			#   placeholder; the child's error already covers it
 			if not keys_miss and not keys_extra:
+				msg = str(err['exception']['exception'])
+				if 'YAMLAlchemyPlaceHolder' in msg or \
+					'_sa_instance_state' in msg:
+					continue
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
-						message=str(err['exception']['exception']),
+						message=msg,
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
@@ -721,9 +782,17 @@ class PullDiagnosticServer(LanguageServer):
 								line=kk,
 								character=ll))))
 
+		# guard: check for any placeholders so we can skip step 2, which
+		#   would crash when SQLAlchemy cascades into them. missing and
+		#   extra key diagnostics are handled by JSON Schema via LSP-yaml
+		from vineland.truss.truss import YAMLAlchemyPlaceHolder
+		has_placeholders = any(
+			isinstance(item, YAMLAlchemyPlaceHolder)
+			for item in catalog_y.nodes.values())
+
 		# STEP 2: enter the data into the database
 		# withhold checking database errors until you resolve exception reports
-		if not diagnostics:
+		if not diagnostics and not has_placeholders:
 
 			validate_err = self.state.update_database(catalog_y=catalog_y)
 			for item in validate_err:
@@ -748,9 +817,44 @@ class PullDiagnosticServer(LanguageServer):
 								line=kk,
 								character=ll))))
 
-		return diagnostics
+		# deduplicate diagnostics by message and position
+		seen = set()
+		unique = []
+		for d in diagnostics:
+			key = (d.message, d.range.start.line, d.range.start.character)
+			if key not in seen:
+				seen.add(key)
+				unique.append(d)
+		return unique
 
 ### FEATURES
+
+def _parse_with_progress(ls, doc):
+	"""
+	Run parse() with a work-done progress indicator so editors can show a
+	spinner or status message during validation.
+	"""
+	import uuid
+	token = str(uuid.uuid4())
+	try:
+		ls.work_done_progress.create(token)
+	except Exception:
+		# client may not support progress; fall back silently
+		diagnostics = ls.parse(doc)
+		ls.text_document_publish_diagnostics(
+			types.PublishDiagnosticsParams(
+				uri=doc.uri, diagnostics=diagnostics or []))
+		return
+	ls.work_done_progress.begin(token, types.WorkDoneProgressBegin(
+		title='truss', message='validating...'))
+	try:
+		diagnostics = ls.parse(doc)
+	finally:
+		ls.work_done_progress.end(token, types.WorkDoneProgressEnd(
+			message='done'))
+	ls.text_document_publish_diagnostics(
+		types.PublishDiagnosticsParams(
+			uri=doc.uri, diagnostics=diagnostics or []))
 
 def did_open_bare(
 	ls: PullDiagnosticServer,
@@ -759,12 +863,7 @@ def did_open_bare(
 	Parse each document when it is opened.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
-	diagnostics = ls.parse(doc)
-	# push diagnostics for editors that do not support pull diagnostics
-	#   (e.g. Helix)
-	ls.text_document_publish_diagnostics(
-		types.PublishDiagnosticsParams(
-			uri=doc.uri, diagnostics=diagnostics or []))
+	_parse_with_progress(ls, doc)
 
 def did_change_bare(
 	ls: PullDiagnosticServer,
@@ -773,56 +872,27 @@ def did_change_bare(
 	Parse each document when it is changed.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
-	diagnostics = ls.parse(doc)
-	ls.text_document_publish_diagnostics(
-		types.PublishDiagnosticsParams(
-			uri=doc.uri, diagnostics=diagnostics or []))
+	_parse_with_progress(ls, doc)
 
 def document_diagnostic_bare(
 	ls: PullDiagnosticServer,
 	params: types.DocumentDiagnosticParams):
 	"""
-	Return diagnostics for the requested document.
+	Handle pull diagnostic requests. Returns empty because diagnostics are
+	delivered via push (publishDiagnostics) in the did_open and did_change
+	handlers, which works across all editors.
 	"""
-	# dev: not sure what this function does. needs documented
-	logging.info("%s", params)
-
-	if (uri := params.text_document.uri) not in ls.diagnostics:
-		return
-
-	version, diagnostics = ls.diagnostics[uri]
-	result_id = f"{uri}@{version}"
-
-	if result_id == params.previous_result_id:
-		return types.UnchangedDocumentDiagnosticReport(result_id)
-
 	return types.FullDocumentDiagnosticReport(
-		items=diagnostics,
-		result_id=result_id)
+		items=[], result_id="")
 
 def workspace_diagnostic_bare(
 	ls: PullDiagnosticServer,
 	params: types.WorkspaceDiagnosticParams):
 	"""
-	Return diagnostics for the workspace.
+	Handle workspace diagnostic requests. Returns empty because diagnostics are
+	delivered via push (publishDiagnostics).
 	"""
-	# dev: not sure what this function does. needs documented
-	logging.info("%s", params)
-	items = []
-	previous_ids = {result.value for result in params.previous_result_ids}
-	for uri, (version, diagnostics) in ls.diagnostics.items():
-		result_id = f"{uri}@{version}"
-		if result_id in previous_ids:
-			items.append(
-				types.WorkspaceUnchangedDocumentDiagnosticReport(
-					uri=uri,result_id=result_id,version=version,),)
-		else:
-			items.append(
-				types.WorkspaceFullDocumentDiagnosticReport(
-					uri=uri,
-					version=version,
-					items=diagnostics,),)
-	return types.WorkspaceDiagnosticReport(items=items)
+	return types.WorkspaceDiagnosticReport(items=[])
 
 def completions_bare(  # noqa: C901
 	ls: PullDiagnosticServer,
@@ -832,7 +902,7 @@ def completions_bare(  # noqa: C901
 	"""
 	document = ls.workspace.get_text_document(params.text_document.uri)
 	current_line = document.lines[params.position.line].rstrip('\n')
-	logger.critical(f'completions: current_line={repr(current_line)}')
+	logger.debug(f'completions: current_line={repr(current_line)}')
 	# FEATURE: autocomplete a yaml tag with a template
 	# note that LSP-yaml will provide autocomplete options for these tags
 	#   since they appear in yaml.customTags however those will not write
@@ -842,8 +912,8 @@ def completions_bare(  # noqa: C901
 	#   override the identical autocomplete and allow us to use the template
 	trigger_text = '- !'
 	if current_line.endswith(trigger_text):
-		logger.critical(f'completions: triggered on {repr(trigger_text)}')
-		logger.critical(
+		logger.debug(f'completions: triggered on {repr(trigger_text)}')
+		logger.debug(
 			f'completions: index keys={list(ls.state.index.keys())}')
 		# the edit range starts at the "!" the user just typed and extends to
 		#   the current cursor position. as the user continues typing, the
@@ -854,18 +924,18 @@ def completions_bare(  # noqa: C901
 		items = []
 		for key,entry in ls.state.index.items():
 			if key == 'document':
-				logger.critical('completions: skipping document table')
+				logger.debug('completions: skipping document table')
 				continue
 			template = entry.get('template')
 			if template is None:
-				logger.critical(f'completions: {key} has no template, skipping')
+				logger.debug(f'completions: {key} has no template, skipping')
 				continue
 			# the template is a yaml dump of [obj] so it starts with "- !tag"
 			#   and we strip the leading "- !" since the user has already typed
 			#   it, then strip the trailing newline from the dump
 			body = template.removeprefix(trigger_text).rstrip('\n')
 			new_text = f'!{body}'
-			logger.critical(
+			logger.debug(
 				f'completions: {key} template={repr(template)} '
 				f'new_text={repr(new_text)}')
 			items.append(types.CompletionItem(
@@ -877,15 +947,17 @@ def completions_bare(  # noqa: C901
 					new_text=new_text),
 				kind=types.CompletionItemKind.Constructor,
 				insert_text_format=types.InsertTextFormat.Snippet))
-		logger.critical(f'completions: returning {len(items)} items')
+		logger.debug(f'completions: returning {len(items)} items')
 		return items
 	# FEATURE: value completions for join table FK references
-	# when the user types e.g. `article: ` on a join table row, offer
-	#   completions from the natural key values of the target table
-	trimmed = current_line.rstrip('\n')
-	if trimmed.rstrip().endswith(':') and trimmed.endswith(' ') \
-		and not trimmed.lstrip().startswith('-'):
-		field_name = trimmed.rstrip().rstrip(':').strip()
+	# when the user types `article: ` on a join table row, offer
+	#   completions from the natural key values of the target table.
+	#   sublime triggers on space via auto_complete_triggers in the
+	#   project settings rather than LSP trigger_characters
+	stripped = current_line.strip()
+	if (current_line.endswith(' ')
+		and stripped.endswith(':') and not stripped.startswith('-')):
+		field_name = stripped[:-1].strip()
 		if field_name.isidentifier():
 			logger.debug(f'value completions: field_name={field_name}')
 			# find the parent table from the structured YAML data
@@ -897,13 +969,8 @@ def completions_bare(  # noqa: C901
 			if parent_tag and parent_tag in ls.state.index:
 				cls = ls.state.index[parent_tag]['cls']
 				fk_targets = getattr(cls, '_fk_targets', {})
-				logger.debug(
-					f'value completions: fk_targets='
-					f'{list(fk_targets.keys())}')
 				if field_name in fk_targets:
 					_, target_table = fk_targets[field_name]
-					logger.debug(
-						f'value completions: target_table={target_table}')
 					# find the ORM class for the target table
 					target_cls = None
 					for entry in ls.state.index.values():
@@ -913,16 +980,10 @@ def completions_bare(  # noqa: C901
 							break
 					if target_cls is not None:
 						nk = get_natural_key(target_cls)
-						logger.debug(
-							f'value completions: natural_key={nk}')
 						if nk is not None:
 							# collect natural key values from the raw data
 							values = _collect_values(
 								ls.data_raw, target_table, nk)
-							logger.debug(
-								f'value completions: collected '
-								f'{len(values)} values for '
-								f'{target_table}.{nk}')
 							seen = set()
 							items = []
 							for val in values:
@@ -940,7 +1001,7 @@ def completions_bare(  # noqa: C901
 											.PlainText)))
 							logger.debug(
 								f'value completions: returning '
-								f'{len(items)} items for {field_name}')
+								f'{len(items)} items')
 							return items
 	return []
 
@@ -948,10 +1009,10 @@ def completions_bare(  # noqa: C901
 
 def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	"""
-	Create a folder with editor configurations for working with a YAML file
-	via the truss LSP. Generates a Sublime Text project, a Helix
-	per-project config, and a makefile. Uses relative paths so the directory
-	is relocatable.
+	Create a folder with editor configurations for working with a YAML file via
+	the truss LSP. Generates a Sublime Text project, a Helix per-project config,
+	a Neovim init, a JSON Schema for LSP-yaml, and a makefile. Uses relative
+	paths so the directory is relocatable.
 	"""
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
@@ -961,13 +1022,21 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	# finalize the document so join table classes are created and registered
 	#   in __tables__ before we enumerate YAML tags
 	make_truss_document(Base)
+	# generate JSON Schema for LSP-yaml hover docs and validation
+	from vineland.truss.jsonschema import generate_json_schema
 	basename = os.path.basename(path)
+	json_schema = generate_json_schema(Base, title=basename)
+	schema_json_fn = os.path.join(path, '.truss-schema.json')
+	with open(schema_json_fn, 'w') as fp:
+		fp.write(json.dumps(json_schema, indent='\t'))
 	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
 	project = subl_conf_def
 	# set the YAML tags
 	# all tables are marked as the mapping type
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [
 		f'{v.yaml_tag} mapping' for v in Base.tables.values()]
+	project['settings']['LSP']['LSP-yaml']['settings']['yaml.schemas'] = {
+		'./.truss-schema.json': '*.yaml'}
 	# use the absolute path for vv since it is external to the project.
 	#   if the venv moves, regenerate with `vv truss lsp sandbox`
 	vv_abs = os.path.join(os.path.dirname(sys.executable),'vv')
@@ -985,10 +1054,14 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(os.path.join(helix_dn,'languages.toml'),'w') as fp:
 		fp.write(helix_languages_toml.format(
 			vv_abs=vv_abs,schema_rel=schema_rel))
-	# neovim minimal init
+	# neovim minimal init with yaml-language-server schema support
+	custom_tags = [f'{v.yaml_tag} mapping' for v in Base.tables.values()]
+	custom_tags_lua = '{ ' + ', '.join(
+		f"'{t}'" for t in custom_tags) + ' }'
 	with open(os.path.join(path,'nvim-lsp.lua'),'w') as fp:
 		fp.write(nvim_init_lua.format(
-			vv_abs=vv_abs,schema_rel=schema_rel))
+			vv_abs=vv_abs,schema_rel=schema_rel,
+			custom_tags_lua=custom_tags_lua))
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)
 	logger.info(f'sandbox ready at {path}')
@@ -997,9 +1070,9 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 def lsp_demo(*, path=None):
 	"""
 	Create a self-contained demo of the truss LSP.
-	Copies the DSL test schema and example data into a directory, then
-	generates configs for Sublime Text, Helix, and Neovim, plus a makefile.
-	All paths are relative so the directory can be moved freely.
+	Copies the DSL test schema and example data into a directory, then generates
+	configs for Sublime Text, Helix, and Neovim, plus a makefile. All paths are
+	relative so the directory can be moved freely.
 	"""
 	import shutil
 	import tempfile
@@ -1022,10 +1095,10 @@ def lsp_demo(*, path=None):
 	make_sandbox(path=path)
 	# print instructions using ROOT so the user can substitute a new path
 	print(f'# STATUS vineland.truss LSP demo created at: {path}')
-	print(f'# USAGE paths are relative')
-	print(f'# USAGE validate from command line')
+	print('# USAGE validate from command line')
 	print('vv truss lsp validate -t $ROOT/schema.py -f $ROOT/data.yaml')
+	print('# USAGE paths are relative')
 	print(f'ROOT={path}')
-	print(f'make -C $ROOT nvim')
-	print(f'make -C $ROOT subl')
-	print(f'make -C $ROOT hx')
+	print('make -C $ROOT subl')
+	print('make -C $ROOT hx')
+	print('make -C $ROOT nvim')
