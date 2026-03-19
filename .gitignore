@@ -2,6 +2,8 @@
 vineland/_version.py
 # ignore virtual environment
 .venv/
+# ignore temporary files
+./tmpdir
 # ignore stray files on MacOS
 .DS_Store
 # ignore build files
