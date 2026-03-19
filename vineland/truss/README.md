@@ -304,17 +304,18 @@ The same validation pipeline is available without the LSP via `vv truss lsp vali
 
 ## LSP sandbox
 
-The truss module includes an LSP server for validating YAML documents in Sublime Text. The `demo` command creates a self-contained directory with a schema, example data, and a Sublime Text project:
+The truss module includes an LSP server for validating YAML documents in Sublime Text and Helix. The `demo` command creates a self-contained directory with a schema, example data, and editor configurations:
 
 ``` bash
 vv truss lsp demo
 ```
 
-This creates a temporary directory with `schema.py`, `data.yaml`, a `.sublime-project`, and a `makefile`. To open it in Sublime Text:
+This creates a temporary directory with `schema.py`, `data.yaml`, a `.sublime-project`, a `.helix/languages.toml`, and a `makefile`. To open in an editor:
 
 ``` bash
 cd <demo_path>
-make subl
+make subl   # sublime text
+make hx     # helix
 ```
 
 To create the demo at a specific location instead of a temp directory:
@@ -323,7 +324,7 @@ To create the demo at a specific location instead of a temp directory:
 vv truss lsp demo -p ~/worker/my-demo
 ```
 
-All paths in the generated `.sublime-project` are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`.
+All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`.
 
 The LSP server validates the YAML document against the schema and provides diagnostics for missing keys, invalid keys, and database constraint violations.
 
@@ -335,4 +336,4 @@ vv truss lsp validate -t schema.py -f data.yaml
 
 ## Future Work
 
-In the future, this code requires some development. We need to index all of the possible relationships that it can use. We currently store one-to-many relationships in a nested format in YAML with separate join tables for many-to-many relationships, but more rigorous testing would be important. It is also important to include LSP features for other editors (e.g. helix) and ensure that the LSP features could be woven into the repository that hosts the schema or accessed via the `vineland` config files.
+In the future, this code requires some development. We need to index all of the possible relationships that it can use. We currently store one-to-many relationships in a nested format in YAML with separate join tables for many-to-many relationships, but more rigorous testing would be important. It is also important to ensure that the LSP features could be woven into the repository that hosts the schema or accessed via the `vineland` config files.

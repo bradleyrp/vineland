@@ -22,11 +22,11 @@ subl_conf_def = {
 			'enabled': True,
 			'selector': 'source.yaml'}}}}
 
-# makefile for a subl LSP sandbox
+# makefile for an LSP sandbox
 makefile_s = """\
 CURRENT_DIR := $(shell pwd)
 NAME := $(notdir $(CURRENT_DIR))
-.PHONY: subl
+.PHONY: subl hx nvim
 define WORKSPACE_FILE
 {
 	"expanded_folders":
@@ -40,6 +40,20 @@ $(NAME).sublime-workspace:
 	@echo "$$WORKSPACE_FILE" > $@
 subl: $(NAME).sublime-workspace
 	subl -n $(NAME).sublime-project
+hx:
+	hx data.yaml
+"""
+
+# helix per-project LSP configuration template
+# the command and args are filled in by make_sandbox
+helix_languages_toml = """\
+[[language]]
+name = "yaml"
+language-servers = ["yaml-language-server", "truss-lsp"]
+
+[language-server.truss-lsp]
+command = "{vv_abs}"
+args = ["truss", "lsp", "start", "-t", "{schema_rel}"]
 """
 
 # FEATURE layered config system

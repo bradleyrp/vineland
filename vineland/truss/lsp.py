@@ -24,6 +24,7 @@ from vineland.truss.validate import CatalogYAML
 from vineland.truss.validate import collect_errors
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
+from vineland.truss.settings import helix_languages_toml
 from vineland.truss.validate import make_yaml_validator
 from vineland import import_remote
 from pygls.exceptions import PyglsError, JsonRpcException
@@ -749,7 +750,12 @@ def did_open_bare(
 	Parse each document when it is opened.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
-	ls.parse(doc)
+	diagnostics = ls.parse(doc)
+	# push diagnostics for editors that do not support pull diagnostics
+	#   (e.g. Helix)
+	ls.text_document_publish_diagnostics(
+		types.PublishDiagnosticsParams(
+			uri=doc.uri, diagnostics=diagnostics or []))
 
 def did_change_bare(
 	ls: PullDiagnosticServer,
@@ -758,7 +764,10 @@ def did_change_bare(
 	Parse each document when it is changed.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
-	ls.parse(doc)
+	diagnostics = ls.parse(doc)
+	ls.text_document_publish_diagnostics(
+		types.PublishDiagnosticsParams(
+			uri=doc.uri, diagnostics=diagnostics or []))
 
 def document_diagnostic_bare(
 	ls: PullDiagnosticServer,
@@ -940,8 +949,10 @@ def completions_bare(  # noqa: C901
 
 def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	"""
-	Create a folder with a Sublime Text sandbox for working with a YAML file.
-	Uses relative paths so the directory is relocatable.
+	Create a folder with editor configurations for working with a YAML file
+	via the truss LSP. Generates a Sublime Text project, a Helix
+	per-project config, and a makefile. Uses relative paths so the directory
+	is relocatable.
 	"""
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
@@ -969,6 +980,12 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	cmd = ' '.join([vv_abs, 'truss', 'lsp', 'start', '-t', schema_rel])
 	with open(project_fn_abs,'w') as fp:
 		fp.write(json.dumps(project,indent='\t'))
+	# helix per-project config
+	helix_dn = os.path.join(path,'.helix')
+	os.makedirs(helix_dn,exist_ok=True)
+	with open(os.path.join(helix_dn,'languages.toml'),'w') as fp:
+		fp.write(helix_languages_toml.format(
+			vv_abs=vv_abs,schema_rel=schema_rel))
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)
 	logger.info(f'sandbox ready at {path}')
@@ -976,10 +993,10 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 
 def lsp_demo(*, path=None):
 	"""
-	Create a self-contained demo of the truss LSP for Sublime Text.
-	Copies the DSL test schema and example data into a directory, then generates
-	a sublime-project and makefile. all paths are relative so the directory can
-	be moved freely.
+	Create a self-contained demo of the truss LSP for Sublime Text and Helix.
+	Copies the DSL test schema and example data into a directory, then
+	generates editor configs and a makefile. All paths are relative so the
+	directory can be moved freely.
 	"""
 	import shutil
 	import tempfile
@@ -998,13 +1015,15 @@ def lsp_demo(*, path=None):
 	data_fn = os.path.join(path, 'data.yaml')
 	with open(data_fn, 'w') as fp:
 		fp.write(yaml_document_example)
-	# generate the sublime-project and makefile
+	# generate editor configs and makefile
 	make_sandbox(path=path)
 	# print instructions using ROOT so the user can substitute a new path
 	print(f'# STATUS vineland.truss LSP demo created at: {path}')
 	print(f'# USAGE paths are relative')
-	print(f'# USAGE open in sublime text')
 	print(f'ROOT={path}')
+	print(f'# USAGE open in sublime text')
 	print(f'make -C $ROOT subl')
+	print(f'# USAGE open in helix')
+	print(f'make -C $ROOT hx')
 	print(f'# USAGE validate from command line')
 	print('vv truss lsp validate -t $ROOT/schema.py -f $ROOT/data.yaml')
