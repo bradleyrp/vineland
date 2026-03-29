@@ -32,8 +32,8 @@ _SA_TO_JSON = {
 
 def _unwrap_optional(ann):
 	"""
-	Unwrap X | None to X. Returns the inner type if the annotation is
-	an optional union, otherwise returns the annotation unchanged.
+	Unwrap X | None to X. Returns the inner type if the annotation is an
+	optional union, otherwise returns the annotation unchanged.
 	"""
 	origin = get_origin(ann)
 	if origin is types.UnionType or origin is typing.Union:
@@ -48,9 +48,9 @@ def _json_type_for_column(col):
 	"""
 	for sa_type, js_type in _SA_TO_JSON.items():
 		if isinstance(col.type, sa_type):
-			result = dict(js_type)
+			result: dict[str, str | int] = dict(js_type)
 			if isinstance(col.type, String) and col.type.length:
-				result['maxLength'] = col.type.length  # pyright: ignore[reportArgumentType]
+				result['maxLength'] = int(col.type.length)
 			return result
 	return {'type': 'string'}
 
@@ -90,13 +90,11 @@ def _get_field_desc(markers, base_type, all_markers):
 			return m.text
 	return _auto_describe(base_type, all_markers)
 
-def generate_json_schema(base, *, title=None):
+def generate_json_schema(base, *, title=None):  # noqa: C901
 	"""
 	Generate a JSON Schema dict from a finalized truss Base.
-
-	The schema validates document structure by position in the tree,
-	not by YAML tag. Table definitions go in $defs, root properties
-	come from _table_order.
+	The schema validates document structure by position in the tree, not by YAML
+	tag. Table definitions go in $defs, root properties come from _table_order.
 	"""
 	# ensure finalization and document creation (adds join tables)
 	if hasattr(base, '_finalize'):
@@ -113,7 +111,7 @@ def generate_json_schema(base, *, title=None):
 	defs = {}
 	# determine which tables are nested (not in table_order and not join
 	#   tables). these appear as children of their parent via relationships
-	root_tables = set(table_order)  #  # noqa: F841
+	root_tables = set(table_order)  # noqa: F841
 	join_tables = set()
 	for name, cls in tables.items():
 		if getattr(cls, '_is_join_table', False):
@@ -203,8 +201,8 @@ def generate_json_schema(base, *, title=None):
 						props[rel_name]['description'] = (
 							f'list of {rest[0]} objects')
 			elif direction == 'MANYTOMANY':
-				# many-to-many relationships are handled via join tables
-				#   at the root level, not nested here
+				# many-to-many relationships are handled via join tables at the
+				#   root level, not nested here
 				pass
 			# skip MANYTOONE back-references (these are FK columns)
 		obj_def = {'type': 'object', 'properties': props}

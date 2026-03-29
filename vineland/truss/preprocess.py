@@ -5,10 +5,9 @@
 Pre-processor for raw YAML documents.
 
 Converts raw (human-authored) YAML into mature truss-compatible documents:
-
-1. Resolves string references (e.g. `blocks: [bcc1c8c]`) to object refs
-2. Expands plain lists to dedicated table objects (e.g. tags → Tag objects)
-3. Optionally serializes to YAML with anchors/aliases
+	1. Resolves string references (e.g. `blocks: [<hashcode>]`) to object refs
+	2. Expands plain lists to dedicated table objects (e.g. tags -> Tag objects)
+	3. Optionally serializes to YAML with anchors/aliases
 """
 
 import json
@@ -70,19 +69,14 @@ def resolve_join_refs(session, Base):
 def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
 	"""
 	Convert raw YAML documents to mature truss-compatible objects.
-
-	1. First pass: index all objects by their ref key
-	2. Second pass: walk RefList fields, replace strings with object refs
-	3. Return: list of mature objects
-
-	Args:
-		raw_docs: list of parsed YAML documents (dicts or YAMLAlchemy instances)
-		Base: truss Base class with __tables__ registry
-		ref_key: the field name used as the primary reference key (default: 't')
-
-	Returns:
-		list of mature objects with resolved references
 	"""
+	# procedure
+	#   1. index all objects by their ref key
+	#   2. walk RefList fields, replace strings with object refs
+	#   3. return a list of mature objects
+	#      note that this feature provides elegant referencing without using
+	#        foreign keys or relying on nesting, which is only possible for
+	#        many-to-one relations
 
 	# first pass: index objects by ref key
 	index = {}
@@ -131,19 +125,12 @@ def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
 def expand_plain_lists(data, Base, *, expansions=None):
 	"""
 	Expand plain list fields into dedicated table objects.
-
-	For example, tags: [urgent, security] becomes:
-		tag: [Tag(value=urgent), Tag(value=security)]
-
-	Args:
-		data: dict of raw YAML data
-		Base: truss Base class
-		expansions: dict mapping raw field name to (table_name, value_field)
-			e.g. {'tags': ('tag', 'value'), 'refs': ('ref', 'value')}
-
-	Returns:
-		Modified data dict with expanded lists
 	"""
+	# example substitution:
+	#   tags: [urgent, security]
+	#   tag: [Tag(value=urgent), Tag(value=security)]
+	# expansions is a dict mapping raw field name to (table_name, value_field),
+	#   for example {'tags': ('tag', 'value'), 'refs': ('ref', 'value')}
 	if expansions is None:
 		return data
 
@@ -163,23 +150,12 @@ def expand_plain_lists(data, Base, *, expansions=None):
 			objects.append(cls(**{value_field: item}))
 		# use singular table name as the relationship field
 		data[table_name] = objects
-
 	return data
-
 
 def to_mature_yaml(raw_docs, Base, *, ref_key='t') -> str:
 	"""
 	Convert raw documents to mature YAML with anchors/aliases.
-
 	Topologically sorts to ensure anchors precede aliases.
-
-	Args:
-		raw_docs: list of parsed YAML documents
-		Base: truss Base class
-		ref_key: the field name used as the primary reference key
-
-	Returns:
-		YAML string with anchors and aliases
 	"""
 	y = get_yaml(Base)
 	mature = resolve_refs(raw_docs, Base, ref_key=ref_key)

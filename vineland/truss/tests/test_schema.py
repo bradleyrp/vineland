@@ -91,7 +91,7 @@ class Tag(Base):
 	__tablename__ = "tag"
 	id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 	name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
-	# M‑N: Tag ↔ Articles
+	# M‑N: Tag <--> Articles
 	article: Mapped[list["Article"]] = relationship(
 		secondary=article_tag,
 		back_populates="tag",)

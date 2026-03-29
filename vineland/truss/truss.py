@@ -45,10 +45,10 @@ _default_yaml = YAML()
 def _make_isolated_yaml():
 	"""
 	Create a YAML instance with isolated constructor and representer registries.
-	`ruamel.yaml` shares these as class-level dicts, so we create unique
+	ruamel.yaml shares these as class-level dicts, so we create unique
 	subclasses to prevent cross-schema leakage. the subclasses must be set
-	before the constructor and representer properties are first accessed,
-	since they are lazily created.
+	before the constructor and representer properties are first accessed, since
+	they are lazily created.
 	"""
 	y = YAML()
 	# subclass the Constructor and Representer so add_constructor and
@@ -68,8 +68,8 @@ def _make_isolated_yaml():
 def get_yaml(base=None):
 	"""
 	Return a YAML instance. When a truss Base is provided, return the per-schema
-	instance so that multiple schemas can register independent tags. Falls
-	back to the default instance for non-schema uses (config, settings).
+	instance so that multiple schemas can register independent tags. Falls back
+	to the default instance for non-schema uses (config, settings).
 	"""
 	if base is not None:
 		y = getattr(base, '_yaml', None)
@@ -79,9 +79,7 @@ def get_yaml(base=None):
 
 logging.basicConfig()
 logger = logging.getLogger(__name__)
-
 logger_ser = logging.getLogger('serializer')
-# logger_ser.setLevel(logging.INFO)
 
 ### SERIALIZER
 
@@ -207,7 +205,7 @@ class YAMLAlchemy:
 		return representer.represent_mapping(cls.yaml_tag,cleaned)
 
 	@classmethod
-	def from_yaml(cls,constructor,node):
+	def from_yaml(cls,constructor,node):  # noqa: C901
 		# mapping nodes are constructed deep
 		data = {}
 		instance = None
@@ -226,7 +224,8 @@ class YAMLAlchemy:
 				from sqlalchemy import inspect as _sa_inspect
 				try:
 					_mapper = _sa_inspect(cls)
-					_vals = {k: v for k, v in _mapper.validators.items()}  # pyright: ignore[reportOptionalMemberAccess]
+					assert _mapper is not None
+					_vals = {k: v for k, v in _mapper.validators.items()}
 					logger.debug(
 						f'from_yaml {cls.__name__}: '
 						f'mapper_validators={_vals} '
@@ -304,6 +303,7 @@ class YAMLAlchemy:
 			return node
 		# we mark strings and other scalars when they are ingested so that we
 		#   can send everything to a Dispatcher
+		# note dynamic dispatch requires ignore
 		elif isinstance(node,str):
 			return cls(str=node)  # pyright: ignore[reportCallIssue]
 		elif isinstance(node,float):
@@ -487,8 +487,8 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		Return our rows, instances of the tables derived from DeclarativeBase.
 		"""
 		# note that we could use a generator here
-		# note that we cannot turn this into a property without using
-		#   an overcomplicated metaclass tactic
+		# note that we cannot turn this into a property without using an
+		#   overcomplicated metaclass tactic
 		result = []
 		for inst_ref in cls.__rows__[cls]:
 			inst = inst_ref()
@@ -504,7 +504,7 @@ class TrussBaseRaw(SerializerMixinSpecial, YAMLAlchemy):
 		"""
 		# dev: deprecated because we are overriding the Serializer class from
 		#   sqlalchemy_serializer. we still need to explain why this was
-		#   necessary and remove the unnecessary codes
+		#   necessary and remove the unnecessary codes ...!!!
 		from sqlalchemy import inspect as sql_inspect
 		keys = self.__table__.c.keys()
 		attrs = [a.key for a in sql_inspect(self).mapper.attrs]  # pyright: ignore[reportOptionalMemberAccess]  # noqa: E501
@@ -541,8 +541,8 @@ def truss_base(cls, yaml=None):
 			'from sqlalchemy.orm.DeclarativeBase')
 
 	attrs_keys = ('_table_order',)
-	# use the provided YAML instance or create a new per-schema instance
-	#   so multiple schemas can register independent tags
+	# use the provided YAML instance or create a new per-schema instance so
+	#   multiple schemas can register independent tags
 	y = yaml if yaml is not None else _make_isolated_yaml()
 	def rep_list(self, data):
 		return self.represent_sequence(u'tag:yaml.org,2002:seq',data)
@@ -551,8 +551,8 @@ def truss_base(cls, yaml=None):
 		for k in attrs_keys
 		if k in cls.__dict__])
 	attrs['_yaml'] = y
-	# each base gets its own table and row registries so multiple
-	#   schemas do not collide
+	# each base gets its own table and row registries so multiple schemas do not
+	#   collide
 	attrs['__tables__'] = {}
 	attrs['__rows__'] = defaultdict(list)
 	base_out = type("TrussBaseRaw",
@@ -605,8 +605,8 @@ def make_truss_document(Base):  # noqa: C901
 	"""
 	Automatically annotate a schema so it can be used in a document.
 	"""
-	# resolve TrussBase wrapper to the real SQLAlchemy DeclarativeBase
-	#   when using the schema DSL with lazy finalization
+	# resolve TrussBase wrapper to the real SQLAlchemy DeclarativeBase when
+	#   using the schema DSL with lazy finalization
 	if hasattr(Base, '_finalize'):
 		Base._finalize()
 	if hasattr(Base, '_real_base') and Base._real_base is not None:
@@ -625,8 +625,8 @@ def make_truss_document(Base):  # noqa: C901
 	tables_reflected = list(
 		Base.metadata.tables.keys() - Base.__tables__.keys())
 
-	# create ORM classes for each reflected table
-	#   which tables are created with the Base.metaata argument
+	# create ORM classes for each reflected table which tables are created with
+	#   the Base.metaata argument
 	for table_name in tables_reflected:
 		if table_name in tables:
 			raise AssertionError(
@@ -719,7 +719,8 @@ def make_truss_document(Base):  # noqa: C901
 		'id':mapped_column(Integer, primary_key=True),}
 	attrs_tables = {}
 	# attach serialize rules
-	serialize_rules = ('-id',)
+	# ...!!! explain the dot syntax
+	serialize_rules: tuple[str, ...] = ('-id',)
 	for table_name in tables_keys:
 		# omit items not included in the document order from _table_order
 		if table_order and table_order.get(table_name,None) is None:

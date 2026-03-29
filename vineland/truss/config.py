@@ -57,7 +57,7 @@ def get_default_config():
 
 def read_config(base=None,*,config_fn,default=None,use_lock=False):
 	"""
-	Read a config.
+	Read the central config.
 	"""
 	if base is None:
 		base = Base
@@ -83,7 +83,7 @@ def read_config(base=None,*,config_fn,default=None,use_lock=False):
 
 def write_config(base=None,*,data,conf,use_lock=False):
 	"""
-	Write the config.
+	Write the central config.
 	"""
 	if base is None:
 		base = Base
@@ -113,11 +113,8 @@ def truss_config(func=None, *, key='_truss_config'):
 	Decorator that resolves the config kwarg before calling the function.
 	When config is None or not provided, the default vineland config at
 	`~/.config/vineland/settings.yaml` is loaded automatically.
-
-	Usage::
-
+	Usage:
 		from vineland.truss.config import use_config
-
 		@use_config
 		def my_function(*, name, config):
 			print(config.store)
@@ -195,9 +192,11 @@ def truss_update_sublime_project(schema, project_file):
 	_, lsp = find_value(settings, 'LSP')
 	_, lsp_yaml = find_value(lsp, 'LSP-yaml')
 	_, lsp_yaml_settings = find_value(lsp_yaml, 'settings')
+	assert lsp_yaml_settings is not None, (
+		'missing settings key in LSP-yaml block')
 
 	# derive indentation from an existing key in the settings block
-	ref_key = lsp_yaml_settings.keys[0] if lsp_yaml_settings.keys else None  # pyright: ignore[reportOptionalMemberAccess]
+	ref_key = lsp_yaml_settings.keys[0] if lsp_yaml_settings.keys else None
 	if ref_key is not None:
 		entry_indent = ((ref_key.wsc_before[0] +
 			4 * ' ' if ref_key.wsc_before
@@ -223,15 +222,16 @@ def truss_update_sublime_project(schema, project_file):
 	ct_idx, _ = find_value(lsp_yaml_settings, 'yaml.customTags')
 	if ct_idx is not None:
 		# replace the existing array
-		lsp_yaml_settings.values[ct_idx] = new_array  # pyright: ignore[reportOptionalMemberAccess]
+		lsp_yaml_settings.values[ct_idx] = new_array
 	else:
 		# insert a new key after the last yaml.* sibling
 		key = DoubleQuotedString(
 			characters='yaml.customTags',
 			raw_value='"yaml.customTags"')
 		key.wsc_before = [close_indent]
-		lsp_yaml_settings.keys.append(key)  # pyright: ignore[reportOptionalMemberAccess]
-		lsp_yaml_settings.values.append(new_array)  # pyright: ignore[reportOptionalMemberAccess]
+		lsp_yaml_settings.keys.append(key)
+		lsp_yaml_settings.values.append(new_array)
 
+	# note third-party has no types below
 	result = json5_dumps(model, dumper=ModelDumper())  # pyright: ignore[reportArgumentType]
 	project_path.write_text(result)

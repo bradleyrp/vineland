@@ -4,9 +4,11 @@
 """
 Test for the schema DSL using the TrussBase format.
 
-Defines the same schema as tests/schema.py using the DSL and verifies structural 
+Defines the same schema as tests/schema.py using the DSL and verifies structural
 equivalence with the hand-written version.
 """
+
+# pylint: disable=duplicate-code
 
 import os
 import logging
@@ -214,6 +216,7 @@ if __name__ == '__main__':
 		pass
 
 	fx = _Fixtures()
+	# note monkey patch requires ignore
 	fx.base = Base  # pyright: ignore[reportAttributeAccessIssue]
 
 	def _engine_factory(base):

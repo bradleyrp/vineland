@@ -6,8 +6,7 @@ High-level database interface for Truss Schema DSL.
 
 Wraps SQLAlchemy so that callers never touch sessions or engines directly.
 
-Usage::
-
+Usage:
 	from vineland.truss.db import TrussDB
 	with TrussDB(Base, config) as db:
 		db.upsert(
@@ -21,12 +20,13 @@ import logging
 from sqlalchemy import create_engine
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import class_mapper
 
 logger = logging.getLogger(__name__)
 
 class TrussResult(list):
 	"""
-	List subclass returned by TrussQuery.filter with convenience accessors for
+	List subclass returned by `TrussQuery.filter` with convenience accessors for
 	common single-result patterns.
 	"""
 
@@ -56,7 +56,9 @@ class TrussQuery:
 		self._cls = cls
 
 	def filter(self, **kwargs):
-		"""return matching rows as a TrussResult list."""
+		"""
+		Return matching rows as a TrussResult list.
+		"""
 		rows = (self._session
 			.query(self._cls)
 			.filter_by(**kwargs)
@@ -64,28 +66,24 @@ class TrussQuery:
 		return TrussResult(rows)
 
 	def first(self):
-		"""return the first row with no filter, or None."""
+		"""
+		Return the first row with no filter, or None.
+		"""
 		return self._session.query(self._cls).first()
 
 class TrussDB:
 	"""
-	Context manager that provides a high-level database interface
-	over an in-memory SQLite engine.
-
-	Parameters
-	----------
-	Base : TrussBase subclass
-	  The declarative base whose metadata will be used.
-	root : object
-	  The root object to add to the session on entry.
+	Context manager that provides a high-level database interface over an
+	in-memory SQLite engine.
 	"""
 
 	def __init__(self, Base, root):
 		self._Base = Base
+		# the root object that we add to the session under a TrussBase instance
 		self._root = root
 		self._config_fn = getattr(root, '_truss_config_fn', None)
 		self._engine = None
-		self._session = None
+		self._session: Session | None = None
 
 	def __enter__(self):
 		self._engine = create_engine('sqlite:///:memory:', echo=False)
@@ -105,17 +103,17 @@ class TrussDB:
 	def upsert(self, obj, *, parent, field):  # noqa: C901
 		"""
 		Insert or update an object using its _unique_fields metadata.
-
 		If a row matching the unique fields already exists, non-unique non-FK
-		columns are updated in place. Otherwise the object is appended to 
-		getattr(parent, field).
+		columns are updated in place. Otherwise the object is appended to
+		the `getattr(parent,field)` object.
 		"""
+		assert self._session is not None
 		cls = type(obj)
 		unique_fields = getattr(cls, '_unique_fields', [])
 		if not unique_fields:
 			# no unique fields defined, just append
 			getattr(parent, field).append(obj)
-			self._session.commit()  # pyright: ignore[reportOptionalMemberAccess]
+			self._session.commit()
 			return
 
 		# build filter from unique field values on the incoming object
@@ -127,7 +125,7 @@ class TrussDB:
 
 		if existing:
 			# update non-unique, non-FK columns
-			mapper = cls.__mapper__  # pyright: ignore[reportAttributeAccessIssue]
+			mapper = class_mapper(cls)
 			for col in mapper.columns:
 				col_name = col.key
 				if col_name in unique_fields:
@@ -145,9 +143,9 @@ class TrussDB:
 		except sqlalchemy_exc.IntegrityError as e:
 			self._session.rollback()  # pyright: ignore[reportOptionalMemberAccess]
 			source = self._config_fn or 'unknown'
-			# infer which column caused the conflict from the sqlite
-			#   error message, which has the form:
-			#   UNIQUE constraint failed: table.column
+			# infer which column caused the conflict from the sqlite error
+			#   message, which has the form:
+			#     UNIQUE constraint failed: table.column
 			detail = ''
 			orig_msg = str(e.orig) if e.orig else ''
 			if 'UNIQUE constraint failed:' in orig_msg:
@@ -193,5 +191,7 @@ class TrussDB:
 				f'integrity error in {source}{detail}: {e}') from None
 
 	def query(self, cls):
-		"""return a TrussQuery for the given model class."""
+		"""
+		Return a TrussQuery for the given model class.
+		"""
 		return TrussQuery(self._session, cls)

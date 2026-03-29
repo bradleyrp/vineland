@@ -17,6 +17,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SAWarning
 from pygls.workspace import TextDocument
+from ruamel.yaml.comments import CommentedMap
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
@@ -28,9 +29,11 @@ from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland import import_remote
-from pygls.exceptions import PyglsError, JsonRpcException
-from typing import Union
 import traceback
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+	from pygls.server import ServerErrors
 
 ### SETTINGS
 
@@ -126,7 +129,7 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	if not errors and not validate_err:
 		print('no errors')
 
-### UTILITIES
+### UTILITY
 
 def try_add(session, obj):
 	"""
@@ -187,9 +190,9 @@ def refine_db_error(err,catalog_y):
 	# if the error is on the same table as the parent, refine to the key
 	if err['item'].__tablename__ == table_name:
 		return parent_path, column_name
-	# search the catalog for nested objects of this table type under the
-	#   parent path. for NOT NULL errors, check which object actually has
-	#   the null value, since there may be multiple objects of the same type
+	# search the catalog for nested objects of this table type under the parent
+	#   path. for NOT NULL errors, check which object actually has the null
+	#   value, since there may be multiple objects of the same type
 	candidates = []
 	for node_path,node in catalog_y.nodes.items():
 		if (isinstance(node,YAMLAlchemy)
@@ -289,8 +292,8 @@ def _collect_entry_lines(data, out, parent_key=None):
 		for k, v in data.items():
 			if isinstance(v, list):
 				for entry in v:
-					if isinstance(entry, dict) and hasattr(entry, 'lc'):
-						out.append((entry.lc.line, k))  # pyright: ignore[reportAttributeAccessIssue]
+					if isinstance(entry, CommentedMap):
+						out.append((entry.lc.line, k))
 					_collect_entry_lines(entry, out, k)
 			else:
 				_collect_entry_lines(v, out, k)
@@ -441,7 +444,6 @@ class LSPState:
 		"""
 		Update the database to validate individual objects.
 		"""
-
 		# on subsequent execution, we expunge the database. note that this pairs
 		#   with the code that runs above which also removes the weakref in each
 		#   subclass of the DeclarativeBase, see self.ensuing where we delete
@@ -495,8 +497,8 @@ class LSPState:
 					item=item,
 					error=exc,
 					detail=detail,))
-			# resolve string references in join table entries now that
-			#   parent objects have IDs
+			# resolve string references in join table entries now that parent
+			#   objects have IDs
 			if heap_join:
 				from vineland.truss.preprocess import resolve_join_refs
 				ref_errors = resolve_join_refs(session, self.base)
@@ -542,9 +544,9 @@ class LSPState:
 			doc = self.base.tables['document']
 			# dump to yaml for review
 			string_stream = io.StringIO()
-			# dev: cannot use state.yaml here for some reason, or we get
-			#   an error "ValueError: I/O operation on closed file" so we
-			#   get another YAML instance
+			# dev: cannot use state.yaml here for some reason, or we get an
+			#   error "ValueError: I/O operation on closed file" so we get
+			#   another YAML instance
 			self.yaml.dump(doc,string_stream)
 			text_out = string_stream.getvalue()
 			logger.debug(f'dumping data:\n{text_out}')
@@ -614,9 +616,9 @@ class PullDiagnosticServer(LanguageServer):
 		self.data_raw = None
 		logger.debug('building PullDiagnosticServer done')
 
-	def report_server_error(  # pyright: ignore[reportIncompatibleMethodOverride]
+	def report_server_error(
 		self, error: Exception,
-		source: Union[PyglsError, JsonRpcException]):
+		source: ServerErrors):
 		# report full traceback to the LSP log panel in Sublime
 		traceback.print_exc()
 		# original reporting method
@@ -668,7 +670,8 @@ class PullDiagnosticServer(LanguageServer):
 			self.diagnostics[document.uri] = (document.version, diagnostics)
 		return diagnostics
 
-	def parse_validate(self,*,document,diagnostics,data_raw,debug_mode=False):
+	def parse_validate(  # noqa: C901
+		self,*,document,diagnostics,data_raw,debug_mode=False):
 		"""
 		Parse and validate the loaded, raw YAML document for compatibility with
 		our database.
@@ -782,9 +785,9 @@ class PullDiagnosticServer(LanguageServer):
 								line=kk,
 								character=ll))))
 
-		# guard: check for any placeholders so we can skip step 2, which
-		#   would crash when SQLAlchemy cascades into them. missing and
-		#   extra key diagnostics are handled by JSON Schema via LSP-yaml
+		# guard: check for any placeholders so we can skip step 2, which would
+		#   crash when SQLAlchemy cascades into them. missing and extra key
+		#   diagnostics are handled by JSON Schema via LSP-yaml
 		from vineland.truss.truss import YAMLAlchemyPlaceHolder
 		has_placeholders = any(
 			isinstance(item, YAMLAlchemyPlaceHolder)
