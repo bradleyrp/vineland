@@ -152,9 +152,14 @@ $(LOCAL_VENV)/etc/profile.sh: FORCE
 ### FEATURE: bloat checks
 .PHONY: lint
 lint:
-	flake8 ${NAME}/ --max-complexity 15 --select=C901
-	vulture ${NAME}/ --min-confidence 80
-	pylint ${NAME}/ --disable=all --enable=duplicate-code
+	@echo "status: lint: flake8"
+	flake8 vineland/ --max-complexity 15
+	@echo "status: lint: vulture"
+	vulture vineland/ --min-confidence 80
+	@echo "status: lint: pylint"
+	pylint vineland/ --disable=all --enable=duplicate-code 
+	@echo "status: lint: ruff"
+	ruff check vineland
 
 ### FEATURE: failsafe backup
 

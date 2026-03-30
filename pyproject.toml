@@ -44,6 +44,9 @@ write_to = "vineland/_version.py"
 [tool.ruff]
 line-length = 80
 
+[tool.ruff.lint.per-file-ignores]
+"vineland/truss/settings.py" = ["E501"]
+
 [tool.ruff.lint]
 # select only pycodestyle errors and warnings (E/W) to match flake8 behavior
 select = ["E", "W"]
@@ -89,3 +92,10 @@ enabled = true
 live_mode = true
 strict = true
 exclude = ["tests/*"]
+
+[tool.mypy]
+disable_error_code = ["annotation-unchecked"]
+ignore_missing_imports = true
+
+[tool.pylint.similarities]
+min-similarity-lines = 10
