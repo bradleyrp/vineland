@@ -171,9 +171,13 @@ ${SHORTNAME}.sublime-project:
 # note that ruff is the primary linter in Sublime Text, retained for reference
 .PHONY: lint
 lint:
+	@echo "status: lint: flake8"
 	flake8 vineland/ --max-complexity 15
+	@echo "status: lint: vulture"
 	vulture vineland/ --min-confidence 80
+	@echo "status: lint: pylint"
 	pylint vineland/ --disable=all --enable=duplicate-code 
+	@echo "status: lint: ruff"
 	ruff check vineland
 
 ### FEATURE: failsafe backup
