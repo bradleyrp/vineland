@@ -61,9 +61,6 @@ def read_config(base=None,*,config_fn,default=None,use_lock=False):
 	"""
 	if base is None:
 		base = Base
-	# trigger finalization so config schema YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	opener = datastore if use_lock else open
 	conf_f = Path(config_fn).expanduser()
 	is_exists = conf_f.exists()
@@ -87,9 +84,6 @@ def write_config(base=None,*,data,conf,use_lock=False):
 	"""
 	if base is None:
 		base = Base
-	# trigger finalization so YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	conf_f = conf.expanduser()
 	opener = datastore if use_lock else open
 	yaml = get_yaml(base)

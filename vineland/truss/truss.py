@@ -67,14 +67,21 @@ def _make_isolated_yaml():
 
 def get_yaml(base=None):
 	"""
-	Return a YAML instance. When a truss Base is provided, return the per-schema
-	instance so that multiple schemas can register independent tags. Falls back
+	Return a YAML instance. When a truss base is provided, return the per-schema
+	instance so that multiple schemas can register independent tags. When a
+	TrussBase subclass is provided, finalization is triggered automatically so
+	that YAML tags are registered before the instance is returned. Falls back
 	to the default instance for non-schema uses (config, settings).
 	"""
 	if base is not None:
+		if hasattr(base, '_finalize'):
+			base._finalize()
 		y = getattr(base, '_yaml', None)
-		if y is not None:
-			return y
+		if y is None:
+			raise ValueError(
+				f'base {base!r} has no _yaml attribute. ensure it was '
+				f'created by @truss_base or inherits from TrussBase')
+		return y
 	return _default_yaml
 
 logging.basicConfig()
