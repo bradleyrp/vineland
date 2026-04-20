@@ -56,6 +56,9 @@ write_to = "vineland/_version.py"
 # note that ruff ignores pragma comments that run over
 line-length = 80
 
+[tool.ruff.lint.per-file-ignores]
+"vineland/truss/settings.py" = ["E501"]
+
 [tool.ruff.lint]
 select = ["E", "W", "F"]
 ignore = [
@@ -119,3 +122,6 @@ exclude = ["tests/*"]
 [tool.mypy]
 disable_error_code = ["annotation-unchecked"]
 ignore_missing_imports = true
+
+[tool.pylint.similarities]
+min-similarity-lines = 10
