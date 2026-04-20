@@ -15,7 +15,7 @@ from ruamel.yaml import YAML
 from sqlalchemy import inspect
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import YAMLAlchemyPlaceHolder
-from vineland import delve  # pyright: ignore[reportAttributeAccessIssue]
+from vineland.utils import delve
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ def make_yaml_validator(base,refresh=False):
 				f'the constructor registry has changed since the cache was '
 				f'first built')
 	# store the table names that were stripped so we can detect staleness
+	# note monkey patch requires ignore
 	yaml_validator._stripped_tags = set(  # pyright: ignore[reportAttributeAccessIssue]
 		f'!{cls.__tablename__}' for cls in tables.values())
 	base._yaml_validator = yaml_validator
@@ -142,7 +143,7 @@ class CatalogYAML:
 		lc = self.annotate['docpos'][path]
 		return lc.data[key]
 
-def _find_unrecognized_tags(raw, known_tags, path=()):
+def _find_unknown_tags(raw, known_tags, path=()):
 	"""
 	Recursively walk the raw YAML tree (CommentedMap/CommentedSeq) and yield
 	(path, tag_str) for any node whose tag is not in known_tags.
@@ -156,17 +157,17 @@ def _find_unrecognized_tags(raw, known_tags, path=()):
 	# recurse into children
 	if isinstance(raw, dict):
 		for key, value in raw.items():
-			yield from _find_unrecognized_tags(
+			yield from _find_unknown_tags(
 				value, known_tags, path + (key,))
 	elif isinstance(raw, Sequence) and not isinstance(raw, str):
 		for i, item in enumerate(raw):
-			yield from _find_unrecognized_tags(
+			yield from _find_unknown_tags(
 				item, known_tags, path + (i,))
 
 def collect_tag_errors(raw, base):
 	"""
 	Build the set of known tags from registered tables and check the raw YAML
-	tree for unrecognized tags. returns a list of error dicts with kind set to
+	tree for unrecognized tags. Returns a list of error dicts with kind set to
 	"unrecognized_tag".
 	"""
 	tables = base.get_tables(include_document=True)
@@ -177,7 +178,7 @@ def collect_tag_errors(raw, base):
 		known_tags.update(
 			tag for tag, _, _ in getattr(schema, '_custom_tags', []))
 	errors = []
-	for path, tag_str in _find_unrecognized_tags(raw, known_tags):
+	for path, tag_str in _find_unknown_tags(raw, known_tags):
 		errors.append(dict(
 			kind='unrecognized_tag',
 			path=path,
@@ -198,7 +199,8 @@ def _find_nested_placeholders(item, path, visited=None):
 	visited.add(obj_id)
 	if isinstance(item, YAMLAlchemy):
 		mapper = inspect(type(item))
-		for rel_name in mapper.relationships.keys():  # pyright: ignore[reportOptionalMemberAccess]
+		assert mapper is not None
+		for rel_name in mapper.relationships.keys():
 			val = getattr(item, rel_name, None)
 			if val is None:
 				continue
@@ -218,8 +220,8 @@ def _find_nested_placeholders(item, path, visited=None):
 
 def collect_errors(catalog,base,raw=None):
 	"""
-	Walk catalog nodes checking for exception reports and classify each error
-	into missing keys and extra keys. when raw is provided, also checks for
+	Walk catalog nodes, check for exception reports, and classify each error
+	into missing keys and extra keys. When raw is provided, this also checks for
 	unrecognized YAML tags in the raw tree.
 
 	Returns a list of structured error dicts with keys: path, tablename,

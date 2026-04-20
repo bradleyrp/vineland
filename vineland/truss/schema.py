@@ -2,33 +2,45 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Schema DSL for Vineland Truss.
+Schema domain-specific language (DSL) for Vineland Truss.
 
 Generates full SQLAlchemy models from simple annotated Python classes.
 Output is compatible with the existing truss and associated LSP features.
 
-Usage::
-
+Usage:
 	from vineland.truss.schema import TrussBase, Unique, MaxLen
 	from typing import Annotated
 	import datetime as dt
-
 	class Base(TrussBase):
 		pass
-
 	class Author(Base):
 		name: Annotated[str, Unique, MaxLen(120)]
 		article: list["Article"]
 """
+
+# ATTRIBUTION: via anthropic claude code opus 4.6. this code had significant
+#   contributions from AI. the history of this feature is that the author
+#   started the project with the so-called raw schema, which required a much
+#   more laborious definition of the schema in pure SQLAlchemy that used
+#   inheritance to add YAML features. adding the DSL was nearly cost-free with
+#   AI tools and is a decisive part of the project, since it performs this
+#   tedious mapping automatically, in the style of sprawling FOSS projects like
+#   Django or Flask. see truss/README.md for more detail
 
 import json
 import os
 import sys
 import datetime as dt
 import typing
-from typing import (
-	Any, List, dataclass_transform, get_origin, get_args, Annotated,)
+from typing import Any
+from typing import List
+from typing import dataclass_transform
+from typing import get_origin
+from typing import get_args
+from typing import Annotated
 
+
+from ruamel.yaml import YAML
 from sqlalchemy import Column
 from sqlalchemy import Boolean
 from sqlalchemy import Date
@@ -61,15 +73,21 @@ logger_ser = logging.getLogger('serializer')
 # marker types for column constraints
 
 class _UniqueMeta(type):
-	"""Metaclass so Unique can be used as a bare sentinel in Annotated."""
+	"""
+	Metaclass so Unique can be used as a bare sentinel in Annotated.
+	"""
 	pass
 
 class Unique(metaclass=_UniqueMeta):
-	"""Marker: maps to unique=True on the column."""
+	"""
+	Marker: maps to unique=True on the column.
+	"""
 	pass
 
 class MaxLen:
-	"""Marker: carries a length, maps to String(n)."""
+	"""
+	Marker: carries a length, maps to String(n).
+	"""
 	__slots__ = ('length',)
 	def __init__(self, length: int):
 		self.length = length
@@ -77,8 +95,8 @@ class MaxLen:
 class RefList:
 	"""
 	Marker: field contains string references to another table's column.
-	In raw YAML, this is a list[str]. The pre-processor resolves these
-	to proper object references in the mature document.
+	In raw YAML, this is a list[str]. The pre-processor resolves these to proper
+	object references in the mature document.
 	"""
 	__slots__ = ('key_field',)
 	def __init__(self, key_field: str):
@@ -102,7 +120,9 @@ _TYPE_MAP = {
 }
 
 def _snake_case(name: str) -> str:
-	"""Convert CamelCase to snake_case."""
+	"""
+	Convert CamelCase to snake_case.
+	"""
 	out = []
 	for i, ch in enumerate(name):
 		if ch.isupper() and i > 0:
@@ -111,11 +131,15 @@ def _snake_case(name: str) -> str:
 	return ''.join(out)
 
 def _is_forward_ref(tp) -> bool:
-	"""Check if a type is a forward reference (string annotation)."""
+	"""
+	Check if a type is a forward reference (string annotation).
+	"""
 	return isinstance(tp, (str, typing.ForwardRef))
 
 def _get_ref_name(tp) -> str:
-	"""Extract the class name from a forward reference."""
+	"""
+	Extract the class name from a forward reference.
+	"""
 	if isinstance(tp, str):
 		return tp
 	if isinstance(tp, typing.ForwardRef):
@@ -143,8 +167,8 @@ def _classify_field(ann):
 	Classify a field annotation.
 	Returns one of:
 	  ('column', base_type, markers)
-	  ('rel_list', ref_name)	 -- list["ClassName"]
-	  ('rel_single', ref_name)   -- "ClassName" or ForwardRef
+	  ('rel_list', ref_name), list["ClassName"]
+	  ('rel_single', ref_name), "ClassName" or ForwardRef
 	"""
 	base, markers = _resolve_annotation(ann)
 
@@ -169,36 +193,33 @@ class Schema:
 	"""
 	DSL for generating SQLAlchemy models compatible with Vineland Truss.
 
-	Usage::
-
+	Usage:
 		schema = Schema(table_order=['author', 'tag', 'article_tag'])
-
 		class Base(schema.Model):
 			pass
-
 		@schema.table
 		class Author:
 			name: Annotated[str, Unique, MaxLen(120)]
 			article: list["Article"]
-
-		# Base lazily finalizes on first attribute access, or you
-		#   can call schema.base() explicitly if preferred
+		# Base lazily finalizes on first attribute access, or you can call
+		#   schema.base() explicitly if preferred
 	"""
 
-	def __init__(self, *, table_order: List[str] | None = None,
-			yaml: 'YAML | None' = None):  # pyright: ignore[reportUndefinedVariable]
+	def __init__(self, *,
+		table_order: List[str] | None = None,
+		yaml: 'YAML | None' = None):
 		self._table_order = table_order or []
 		self._blueprints: list = []
 		self._blueprint_map: dict = {}
 		self._model_map: dict = {}
 		self._custom_tags: list[tuple[str, str, Any]] = []
 		self._finalized_base = None
-		# each schema owns its own YAML instance so multiple schemas
-		#   can register independent tags without colliding
+		# each schema owns its own YAML instance so multiple schemas can
+		#   register independent tags without colliding
 		from vineland.truss.truss import _make_isolated_yaml
 		self._yaml = yaml if yaml is not None else _make_isolated_yaml()
-		# create a base class suitable for subclassing that lazily
-		#   finalizes the schema on first attribute access
+		# create a base class suitable for subclassing that lazily finalizes the
+		#   schema on first attribute access
 		schema_ref = self
 		class _LazyBaseMeta(type):
 			def __getattr__(cls, name):
@@ -207,14 +228,18 @@ class Schema:
 		self.Model = _LazyBaseMeta('SchemaModel', (), {})
 
 	def _ensure_base(self):
-		"""finalize the schema on first use and cache the result."""
+		"""
+		Finalize the schema on first use and cache the result.
+		"""
 		if self._finalized_base is None:
 			self._finalized_base = self.base()
 		return self._finalized_base
 
 	@property
 	def tags(self):
-		"""return the yaml tags implied by registered tables and custom tags."""
+		"""
+		Return the yaml tags implied by registered tables and custom tags.
+		"""
 		tags = [f'!{bp.__dict__.get("__tablename__", _snake_case(bp.__name__))}'
 			for bp in self._blueprints]
 		tags.extend(tag for tag, _, _ in self._custom_tags)
@@ -222,9 +247,11 @@ class Schema:
 
 	@property
 	def yaml_custom_tags(self):
-		"""return tags formatted for the LSP-yaml customTags setting.
-		  schema-derived tags use the mapping type. custom tags carry
-		  their own type."""
+		"""
+		Return tags formatted for the LSP-yaml customTags setting.
+		The schema-derived tags use the mapping type. Custom tags carry their
+		own type.
+		"""
 		tags = [
 			f'!{bp.__dict__.get("__tablename__", _snake_case(bp.__name__))}'
 			f' mapping'
@@ -244,8 +271,8 @@ class Schema:
 	def table(self, cls):
 		"""
 		Decorator that stores the original class as a blueprint.
-		Returns the class with a guarded __new__ that raises until
-		  schema.base() is called, then delegates to the real model.
+		Returns the class with a guarded __new__ that raises until schema.base()
+		is called, then delegates to the real model.
 		"""
 		schema_ref = self
 		name = cls.__name__
@@ -264,6 +291,7 @@ class Schema:
 		"""
 		Generate all SQLAlchemy models and return a truss-compatible Base.
 		"""
+
 		# phase 1: create Base via truss_base with per-schema YAML instance
 		base_attrs = {}
 		if self._table_order:
@@ -337,8 +365,8 @@ class Schema:
 		# build a lookup: class_name -> blueprint_info
 		by_class = blueprints_info
 		# build reverse lookup: class_name -> table_name
-		#   for STI children, use the parent's table name since they share
-		#   the parent's table for FK references
+		#   for STI children, use the parent's table name since they share the
+		#   parent table for FK references
 		def _resolve_table(info):
 			if info['is_sti_child'] and info['parent_blueprint'] is not None:
 				parent_name = info['parent_blueprint'].__name__
@@ -347,12 +375,12 @@ class Schema:
 		class_to_table = {name: _resolve_table(info)
 			for name, info in by_class.items()}
 
-		# track relationships we have processed
+		# track relationships, we have processed
 		#   (owner_class, owner_field, child_class, child_field)
 		one_to_many = []
 		# (classA, fieldA, classB, fieldB)
 		many_to_many = []
-		# auto fk: list ref with no back-reference on the other side
+		# auto FK: list ref with no back-reference on the other side
 		#   (owner_class, owner_field, child_class)
 		auto_fk = []
 
@@ -397,7 +425,7 @@ class Schema:
 
 				processed_pairs.add(pair_key)
 
-		# phase 4: Create join tables for M-N pairs
+		# phase 4: create join tables for M-N pairs
 		join_tables = {}
 		for classA, fieldA, classB, fieldB in many_to_many:
 			tableA = class_to_table[classA]
@@ -484,8 +512,8 @@ class Schema:
 					'polymorphic_on': 'type',
 					'polymorphic_identity': table_name,
 				}
-				# abstract parents should not appear in serialized output
-				#   with the discriminator column
+				# abstract parents should not appear in serialized output with
+				#   the discriminator column
 				attrs['_abstract'] = True
 
 			# STI children get a polymorphic identity
@@ -502,8 +530,8 @@ class Schema:
 					primary_key=True, autoincrement=True)
 				attrs['__annotations__']['id'] = Mapped[int]
 
-			# columns, STI children skip this because their columns were
-			#   merged into the parent's table in phase 4b
+			# columns, STI children skip this because their columns were merged
+			#   into the parent's table in phase 4b
 			columns_to_add = {} if is_sti_child else info['columns']
 			for col_name, (base_type, markers, has_default, default_val) \
 				in columns_to_add.items():
@@ -575,9 +603,9 @@ class Schema:
 			# serialize_rules
 			serialize_rules = ['-id', '-type']
 
-			# FK fields (many-to-one): exclude only back-references that are
-			#   the child side of a matched one-to-many pair. standalone
-			#   many-to-one fields are kept for serialization
+			# FK fields (many-to-one): exclude only back-references that are the
+			#   child side of a matched one-to-many pair. standalone many-to-one
+			#   fields are kept for serialization
 			for field_name in info['rel_singles']:
 				if (class_name, field_name) in matched_back_singles:
 					serialize_rules.append(f'-{field_name}')
@@ -614,7 +642,7 @@ class Schema:
 			if unique_fields:
 				attrs['_unique_fields'] = unique_fields
 
-			# JSON validators for list[str] fields (phase 6a)
+			# phase 6a: JSON validators for list[str] fields
 			for col_name, (base_type, markers, has_default, default_val) \
 				in columns_to_add.items():
 				is_list_str = (get_origin(base_type) is list and
@@ -636,7 +664,7 @@ class Schema:
 					attrs[f'validates_{col_name}'] = \
 						_make_json_validator(col_name)
 
-			# datetime validators (phase 6)
+			# phase 6b: datetime validators
 			for col_name, (base_type, markers, has_default, default_val) \
 				in columns_to_add.items():
 				if base_type == dt.datetime:
@@ -666,10 +694,9 @@ class Schema:
 					attrs[f'validates_{col_name}'] = \
 						_make_date_validator(col_name)
 
-			# copy user-defined methods and class attributes from the
-			#   blueprint. this preserves @validates decorators, custom
-			#   methods, and overrides for auto-generated attributes like
-			#   serialize_rules
+			# copy user-defined methods and class attributes from the blueprint
+			#   this preserves @validates decorators, custom methods, and
+			#   overrides for auto-generated attributes like serialize_rules
 			for attr_name, val in list(bp.__dict__.items()):
 				if attr_name.startswith('__') and attr_name not in (
 						'__tablename__', '__init__'):
@@ -679,12 +706,12 @@ class Schema:
 				attrs[attr_name] = val
 
 			# pull user-defined __init__ out of attrs before type() so
-			#   SQLAlchemy's metaclass doesn't wrap it. we will fix the
-			#   __class__ closure cell and set it after class creation.
+			#   SQLAlchemy metaclass doesn't wrap it. we will fix the __class__
+			#   closure cell and set it after class creation
 			_user_init = attrs.pop('__init__', None)
 
-			# create the class via type() — STI children inherit from the
-			#   parent model rather than the base
+			# create the class via type(). STI children inherit from the parent
+			#   model rather than the base
 			if is_sti_child:
 				parent_bp = info['parent_blueprint']
 				parent_model = created_classes[parent_bp.__name__]
@@ -694,8 +721,8 @@ class Schema:
 			created_classes[class_name] = new_cls
 			self._model_map[class_name] = new_cls
 
-			# restore user-defined __init__ with fixed __class__ cell
-			#   so that zero-arg super() resolves to the generated model
+			# restore user-defined __init__ with fixed __class__ cell so that
+			#   zero-arg super() resolves to the generated model
 			if _user_init is not None:
 				import types
 				freevars = _user_init.__code__.co_freevars
@@ -716,17 +743,17 @@ class Schema:
 						_user_init.__defaults__,
 						tuple(new_cells))
 					new_cls.__init__ = fixed_init
-					cell_val = fixed_init.__closure__[idx].cell_contents  # pyright: ignore[reportOptionalSubscript]
+					cell_val = new_cells[idx].cell_contents
 					logger.debug(f'__class__ cell set to: {cell_val} '
 						f'(is new_cls={cell_val is new_cls})')
 				else:
 					new_cls.__init__ = _user_init
 
-			# rebind the original blueprint name in its defining module
-			#   so the decorated class becomes the SQLAlchemy model.
-			#   when scripts run via exec() (e.g. vv interact), the
-			#   namespace is a plain dict, not a real module, so we
-			#   also update the blueprint's globals dict directly.
+			# rebind the original blueprint name in its defining module so the
+			#   decorated class becomes the SQLAlchemy model. when scripts run
+			#   via exec() (e.g. vv interact), the namespace is a plain dict,
+			#   not a real module, so we also update the blueprint's globals
+			#   dict directly
 			module = sys.modules.get(bp.__module__)
 			if module is not None:
 				setattr(module, class_name, new_cls)
@@ -783,9 +810,9 @@ class Schema:
 			setattr(clsChild, _snake_case(owner_class), rel_child)
 			clsChild.__annotations__[_snake_case(owner_class)] = Mapped[
 				typing.ForwardRef(owner_class)]
-			# exclude auto-generated back-reference and FK from serialization
-			#   so the child does not duplicate the parent relationship that
-			#   is already implicit from nesting
+			# exclude auto-generated back-reference and FK from serialization so
+			#   the child does not duplicate the parent relationship that is
+			#   already implicit from nesting
 			back_ref_name = _snake_case(owner_class)
 			prev_rules = list(clsChild.serialize_rules)
 			prev_rules.append(f'-{back_ref_name}')
@@ -818,8 +845,8 @@ class Schema:
 			clsB.__annotations__[fieldB] = Mapped[
 				list[typing.ForwardRef(classA)]]
 
-		# standalone rel_single fields (many-to-one with no back-reference)
-		#   the FK column is already created in phase 5 but the relationship
+		# standalone rel_single fields (many-to-one with no back-reference) the
+		#   FK column is already created in phase 5 but the relationship
 		#   attribute is missing, so the constructor rejects the keyword
 		matched_singles = set()
 		for classA, fieldA, classB, fieldB in one_to_many:
@@ -835,9 +862,9 @@ class Schema:
 					typing.ForwardRef(ref_name)]
 
 		# phase 7: wire up @validates on STI children
-		#   SQLAlchemy's mapper discovers validators on STI children but
-		#   does not connect the event listeners for inherited columns.
-		#   we manually connect them here using the event API.
+		#   SQLAlchemy mapper discovers validators on STI children but does
+		#   not connect the event listeners for inherited columns. we manually
+		#   connect them here using the event API
 		from sqlalchemy import inspect as sa_inspect
 		for class_name, info in by_class.items():
 			if not info['is_sti_child']:
@@ -846,7 +873,7 @@ class Schema:
 			mapper = sa_inspect(cls)
 			for attr_name, (fn, opts) in mapper.validators.items():
 				def _make_set_handler(_fn, _attr):
-					def _handler(target, value, oldvalue, initiator):
+					def _handler(target, value, _oldvalue, _initiator):
 						return _fn(target, _attr, value)
 					return _handler
 				event.listen(
@@ -875,7 +902,7 @@ class _TrussBaseMeta(type):
 	def __init__(cls, name, bases, namespace):
 		super().__init__(name, bases, namespace)
 		if not bases:
-			# TrussBase itself — mark it as the library base
+			# TrussBase itself, mark it as the library base
 			cls._is_truss_lib_base = True
 			return
 		# direct subclass of TrussBase is the root (schema owner)
@@ -890,10 +917,10 @@ class _TrussBaseMeta(type):
 			cls._schema = Schema(table_order=table_order, yaml=cls._yaml)
 			cls._real_base = None
 		else:
-			# table subclass — find the root, register as a blueprint,
-			#   and install a __new__ that auto-finalizes on first
-			#   instantiation. walk the MRO to find the schema root
-			#   (the class with _schema in its own __dict__)
+			# table subclass, find the root, register as a blueprint, and
+			#   install a __new__ that auto-finalizes on first instantiation.
+			#   walk the MRO to find the schema root (the class with _schema in
+			#   its own __dict__)
 			root = None
 			for b in cls.__mro__[1:]:
 				if '_schema' in b.__dict__:
@@ -918,9 +945,9 @@ class _TrussBaseMeta(type):
 				raise RuntimeError(
 					f"{original_name} cannot be instantiated")
 			cls.__new__ = _auto_new
-			# eagerly register a placeholder yaml constructor for this
-			#   tag so that yaml.load() triggers finalization on demand
-			#   without requiring an explicit call to base()
+			# eagerly register a placeholder yaml constructor for this tag so
+			#   that yaml.load() triggers finalization on demand without
+			#   requiring an explicit call to base()
 			tag = f'!{namespace.get("__tablename__", _snake_case(name))}'
 			_root_ref = root
 			_name_ref = original_name
@@ -957,11 +984,9 @@ class TrussBase(metaclass=_TrussBaseMeta):
 	Base class for the truss schema DSL.
 	Tables are registered by subclassing a TrussBase subclass.
 
-	Usage::
-
+	Usage:
 		class Base(TrussBase):
 			pass
-
 		class Author(Base):
 			name: Annotated[str, Unique, MaxLen(120)]
 			article: list["Article"]

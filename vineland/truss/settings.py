@@ -4,8 +4,13 @@
 import os
 import logging
 import contextvars
+from typing import Any
 from pathlib import Path, PurePath
 from vineland.truss.truss import get_yaml
+
+# ATTRIBUTION: via anthropic claude code opus 4.6. this code had significant
+#   contributions from AI, which connected the vineland.truss tooling to
+#   specific editors listed below. see truss/README.md for more detail
 
 # truss configuration for sublime project to implement LSP
 subl_conf_def = {
@@ -176,7 +181,8 @@ end
 
 # FEATURE layered config system
 
-_load_context = contextvars.ContextVar('truss_load_context')  # type: ignore[var-annotated]
+_load_context: contextvars.ContextVar[Any] = \
+	contextvars.ContextVar('truss_load_context')
 
 class load_context:
 	"""
@@ -192,8 +198,8 @@ class load_context:
 
 def get_load_context():
 	"""
-	Retrieve the current load context. Raises RuntimeError if
-	called outside a load_context() block.
+	Retrieve the current load context.
+	Raises RuntimeError if called outside a load_context() block.
 	"""
 	try:
 		return _load_context.get()
@@ -215,6 +221,7 @@ def _ensure_path_representer(base=None):
 		return representer.represent_scalar(
 			'tag:yaml.org,2002:str', str(data))
 	yaml.representer.add_multi_representer(PurePath, _represent_path)
+	# note monkey patch requires ignore
 	yaml._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 
 def get_config_path(app_name):
@@ -234,9 +241,6 @@ def load_settings(app_name, base):
 	config_fn = get_config_path(app_name)
 	if not config_fn.exists():
 		return None
-	# trigger finalization so YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	yaml = get_yaml(base)
 	with open(config_fn) as fp:
 		return yaml.load(fp.read())
@@ -246,9 +250,6 @@ def save_settings(app_name, base, instance):
 	Write a config model instance to settings.yaml.
 	"""
 	config_fn = get_config_path(app_name)
-	# trigger finalization so YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	_ensure_path_representer(base)
 	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
@@ -256,8 +257,8 @@ def save_settings(app_name, base, instance):
 
 def scan_env(app_name, model):
 	"""
-	Check os.environ for {APP_NAME}_{FIELD} variables matching
-	model columns. Returns dict of found values.
+	Check os.environ for {APP_NAME}_{FIELD} variables matching model columns.
+	Returns dict of found values.
 	"""
 	prefix = app_name.upper()
 	result = {}
@@ -270,8 +271,8 @@ def scan_env(app_name, model):
 
 def list_env(app_name, model):
 	"""
-	Return list of (env_var_name, field_name, current_value_or_None)
-	for all recognized env vars. Used by debug commands.
+	Return list of (env_var_name, field_name, current_value_or_None) for all
+	recognized env vars. Used by debug commands.
 	"""
 	prefix = app_name.upper()
 	result = []
@@ -284,15 +285,13 @@ def list_env(app_name, model):
 def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	"""
 	Resolve a config model from layered sources.
-
-	Precedence (low -> high):
-	  defaults -> settings.yaml -> env vars -> cli args
+	Precedence (from low to high): defaults, settings.yaml, env vars, cli args.
 
 	Parameters
 	----------
 	app_name : str
-	    Determines config path (~/.config/{app_name}/settings.yaml)
-	    and env var prefix ({APP_NAME_UPPER}_{FIELD_UPPER}).
+	    Determines config path (~/.config/{app_name}/settings.yaml) and env var
+	    prefix ({APP_NAME_UPPER}_{FIELD_UPPER}).
 	base : TrussBase subclass
 	    Ensures YAML tags are registered.
 	model : class
@@ -331,7 +330,7 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 
 def _get_fields(model):
 	"""
-	Get field names from a model's columns (excluding id and type).
+	Get field names from a model columns (excluding id and type).
 	"""
 	try:
 		from sqlalchemy import inspect as sa_inspect

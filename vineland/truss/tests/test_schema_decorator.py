@@ -2,10 +2,11 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Test the schema with @schema.table decorator format.
+Test the schema with the `@schema.table` decorator format.
 
 This test uses the alternate DSL and verifies that multiple independent schemas
-can coexist in the same process.
+can coexist in the same process. This is the primary benefit of the alternate
+decorator format and corresponding finalization step.
 """
 
 import logging

@@ -4,7 +4,7 @@ This module creates a mediated YAML interface to a database.
 
 The `vineland.truss` (truss) module provides a simple method for using a domain-specific language (DSL) to create schema for storing data backed by a SQLAlchemy database that can be written to a YAML file with custom tags and validated with simple rules either independently or inside of a language server protocol (LSP) extension to an editor. The LSP features make it easier to work with structured data in the YAML document, thereby making it a simple client for working with a database.
 
-**Attribution.** This code was conceived, prototyped, and refined without AI assistance. Bugfixes and testing on the DSL features were assisted by Claude Code Opus 4.6 particularly when interfacing with SQLAlchemy. In many cases, Opus 4.6 scaffolded new features by poaching existing contributions by the author. For example, `lsp.py` was the foundation for `validate.py`, which centralized these preexisting features to avoid redundancy. The author leveraged Opus 4.6 for assistance with tests and questions about extending SQLAlchemy functionality.
+**Attribution.** This code was conceived, prototyped, and refined without AI assistance. Bugfixes and testing on the DSL features were assisted by Claude Code Opus 4.6 particularly when interfacing with SQLAlchemy. In many cases, Opus 4.6 scaffolded new features by poaching existing contributions by the author. For example, `lsp.py` was the foundation for `validate.py`, which centralized these preexisting features to avoid redundancy. The author leveraged Opus 4.6 for assistance with tests and questions about extending SQLAlchemy functionality. There are various attribution tags in portions that had significant AI assistance or no independent scaffolding by the author.
 
 ## Tests
 
@@ -121,6 +121,33 @@ class Product:
 BlogBase = blog_schema.base()
 InventoryBase = inventory_schema.base()
 ```
+
+### Finalization
+
+Both schema formats use lazy finalization. The DSL collects blueprint classes but does not generate the real SQLAlchemy models until finalization occurs. The `Schema` alternate format requires an explicit `schema.base()` call. The `TrussBase` approach finalizes automatically on first attribute access, e.g. accessing `Base.__tables__`, via the metaclass `__getattr__`.
+
+Finalization registers YAML tag constructors and representers on the per-schema YAML instance so that tags like `!author` and `!article` are recognized during loading and dumping. Before finalization, the YAML instance exists but has no tags registered, so any load or dump would silently fail to handle custom tags.
+
+The `get_yaml` function auto-finalizes when given a `TrussBase` subclass, so calling `get_yaml(Base)` is always safe regardless of whether finalization has already occurred. Code that accesses `base.__tables__` or other schema attributes directly, without going through `get_yaml`, should trigger finalization first. But this happens automatically through the metaclass.
+
+### YAML instance isolation
+
+Each truss base owns an isolated YAML instance with its own constructor and representer registries. This isolation is necessary because ruamel.yaml shares these registries at the class level. Without isolation, two schemas that both define a `!item` tag would collide.
+
+The `get_yaml` function is the standard way to retrieve the YAML instance for a base:
+
+``` python
+from vineland.truss.truss import get_yaml
+
+# per-schema instance with custom tags registered
+yaml = get_yaml(Base)
+data = yaml.load(text)
+
+# default instance for plain YAML with no custom tags
+yaml_plain = get_yaml()
+```
+
+When `base` is provided, `get_yaml` returns the per-schema instance and raises `ValueError` if the base lacks a `_yaml` attribute (i.e. it was not created by `@truss_base` or `TrussBase`). When called without a base, it returns a default YAML instance suitable for plain YAML that does not use truss tags.
 
 ## Field types
 
