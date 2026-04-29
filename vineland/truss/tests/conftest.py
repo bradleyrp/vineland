@@ -6,9 +6,9 @@ from sqlite3 import Connection as SQLite3Connection
 from sqlalchemy import create_engine, event
 from vineland.truss.truss import make_truss_document
 
-# test_schema.py and test_schema_decorator.py register YAML tags that
-#   conflict with test_schema_dsl.py, so they run in subprocesses
-collect_ignore = ['test_schema.py', 'test_schema_decorator.py', 'sandbox']
+# test_schema.py registers YAML tags that conflict with test_schema_dsl.py,
+#   so it runs in a subprocess
+collect_ignore = ['test_schema.py', 'sandbox']
 
 @pytest.fixture(scope='session')
 def dsl_base():

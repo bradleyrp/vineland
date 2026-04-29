@@ -24,7 +24,6 @@ from .truss import TrussBase
 from .truss import truss_base
 from .truss import make_truss_document
 from .truss import YAMLAlchemy
-from .truss import Schema
 from .truss import Unique
 from .truss import MaxLen
 from .truss.schema import Annotated
@@ -68,7 +67,6 @@ __all__ = [
 	'truss_base',
 	'make_truss_document',
 	'YAMLAlchemy',
-	'Schema',
 	'Unique',
 	'MaxLen',
 	'Annotated',
