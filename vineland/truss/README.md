@@ -33,11 +33,9 @@ In addition to this basic workflow, we are currently developing the following fe
 
 ## Defining a schema
 
-Truss provides two mututally exclusive methods for defining a schema with blueprint classes. The primary method is the DSL, which provides a simple definition (see tests at `vineland.truss.tests.schema_dsl`). The DSL includes a standard method for [defining a schema](#defining-a-schema) and an [alternative](#alternate-format) that requires a finalization step.
+The schema is defined by subclassing `TrussBase` and then subclassing from that base. The DSL infers SQLAlchemy columns, foreign keys, relationships, and join tables from type annotations. Multiple independent schemas can coexist in the same module by creating separate `TrussBase` subclasses, each with its own isolated YAML instance and model registry.
 
 We also retain the so-called raw or direct version of our schema in a separate test (see tests at `vineland.truss.tests.schema`) to demonstrate that it is possible to define your model directly using SQLAlchemy instead. This second form also indirectly demonstrates the benefits of the DSL, and is retained for testing purposes, by showing the reader the requirement to manually define relationships between the objects and also filter some of the explicit, cascading foreign keys in order to write them directly in SQLAlchemy and later read them from a more concise YAML document.
-
-The preferred way to define a schema is to subclass `TrussBase` and then subclass from that base. The DSL infers SQLAlchemy columns, foreign keys, relationships, and join tables from type annotations.
 
 ``` python
 from vineland.truss.schema import TrussBase, Unique, MaxLen
@@ -76,51 +74,32 @@ class Comment(Base):
     article: "Article" = None
 ```
 
-### Alternate format
+### Finalization
 
-You can also define a schema using the `Schema` class and `@schema.table` decorator. This is equivalent to the `TrussBase` approach but requires an explicit `schema.base()` call to finalize.
+The DSL uses lazy finalization: it collects blueprint classes but does not generate the real SQLAlchemy models until finalization occurs. Finalization happens automatically on first attribute access, e.g. accessing `Base.__tables__`, via the metaclass `__getattr__`.
 
-This format is useful when you need multiple independent schemas in the same module. Because `TrussBase` subclasses share a metaclass, two independent schemas defined via inheritance would collide. With `Schema`, each instance maintains its own registry of blueprints, so you can define and finalize them independently.
+Finalization registers YAML tag constructors and representers on the per-schema YAML instance so that tags like `!author` and `!article` are recognized during loading and dumping. Before finalization, the YAML instance exists but has no tags registered, so any load or dump would silently fail to handle custom tags.
 
-``` python
-from vineland.truss.schema import Schema, Unique, MaxLen
-from typing import Annotated
+The `get_yaml` function auto-finalizes when given a `TrussBase` subclass, so calling `get_yaml(Base)` is always safe regardless of whether finalization has already occurred. Code that accesses `base.__tables__` or other schema attributes directly, without going through `get_yaml`, should trigger finalization first. But this happens automatically through the metaclass.
 
-schema = Schema(table_order=['author', 'tag', 'article_tag'])
+### YAML instance isolation
 
-@schema.table
-class Author:
-    name: Annotated[str, Unique, MaxLen(120)]
-    article: list["Article"]
+Each truss base owns an isolated YAML instance with its own constructor and representer registries. This isolation is necessary because ruamel.yaml shares these registries at the class level. Without isolation, two schemas that both define a `!item` tag would collide.
 
-@schema.table
-class Article:
-    title: Annotated[str, MaxLen(200)]
-    body: str
-    # ... remaining fields ...
-
-Base = schema.base()
-```
-
-Multiple schemas can coexist without interference:
+The `get_yaml` function is the standard way to retrieve the YAML instance for a base:
 
 ``` python
-blog_schema = Schema(table_order=['author', 'post'])
-inventory_schema = Schema(table_order=['product', 'warehouse'])
+from vineland.truss.truss import get_yaml
 
-@blog_schema.table
-class Author:
-    name: Annotated[str, Unique, MaxLen(120)]
-    post: list["Post"]
+# per-schema instance with custom tags registered
+yaml = get_yaml(Base)
+data = yaml.load(text)
 
-@inventory_schema.table
-class Product:
-    sku: Annotated[str, Unique, MaxLen(40)]
-
-# each schema finalizes independently
-BlogBase = blog_schema.base()
-InventoryBase = inventory_schema.base()
+# default instance for plain YAML with no custom tags
+yaml_plain = get_yaml()
 ```
+
+When `base` is provided, `get_yaml` returns the per-schema instance and raises `ValueError` if the base lacks a `_yaml` attribute (i.e. it was not created by `@truss_base` or `TrussBase`). When called without a base, it returns a default YAML instance suitable for plain YAML that does not use truss tags.
 
 ## Field types
 

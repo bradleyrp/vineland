@@ -241,9 +241,6 @@ def load_settings(app_name, base):
 	config_fn = get_config_path(app_name)
 	if not config_fn.exists():
 		return None
-	# trigger finalization so YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	yaml = get_yaml(base)
 	with open(config_fn) as fp:
 		return yaml.load(fp.read())
@@ -253,9 +250,6 @@ def save_settings(app_name, base, instance):
 	Write a config model instance to settings.yaml.
 	"""
 	config_fn = get_config_path(app_name)
-	# trigger finalization so YAML tags are registered
-	if hasattr(base, '_finalize'):
-		base._finalize()
 	_ensure_path_representer(base)
 	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
