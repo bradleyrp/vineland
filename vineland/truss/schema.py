@@ -191,18 +191,10 @@ def _classify_field(ann):
 
 class Schema:
 	"""
-	DSL for generating SQLAlchemy models compatible with Vineland Truss.
+	Internal engine for generating SQLAlchemy models from blueprint classes.
 
-	Usage:
-		schema = Schema(table_order=['author', 'tag', 'article_tag'])
-		class Base(schema.Model):
-			pass
-		@schema.table
-		class Author:
-			name: Annotated[str, Unique, MaxLen(120)]
-			article: list["Article"]
-		# Base lazily finalizes on first attribute access, or you can call
-		#   schema.base() explicitly if preferred
+	Used internally by _TrussBaseMeta to power the TrussBase DSL. Not part of
+	the public API.
 	"""
 
 	def __init__(self, *,
