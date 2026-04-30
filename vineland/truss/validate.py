@@ -78,7 +78,7 @@ class CatalogYAML:
 			#   critical to traversing the tree representation of our YAML doc
 			try:
 				self.nodes[path] = delve(self.alt,*path)
-			except (AttributeError, KeyError, IndexError):
+			except (AttributeError, KeyError, IndexError, TypeError):
 				# join table string ref keys like 'article' and 'tag' do not
 				#   exist as attributes on the ORM object so we skip them
 				pass
