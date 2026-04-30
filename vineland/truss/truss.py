@@ -227,19 +227,35 @@ class YAMLAlchemy:
 				missing_keys = cls._columns_required - data.keys()
 				if missing_keys:
 					raise Exception(f'missing keys: {missing_keys}')
-				# check validator discovery
+				null_required = {
+					k for k in cls._columns_required & data.keys()
+					if data[k] is None}
+				if null_required:
+					raise Exception(
+						f'required keys have null values: '
+						f'{null_required}')
+				# check for list relationships assigned None
 				from sqlalchemy import inspect as _sa_inspect
 				try:
 					_mapper = _sa_inspect(cls)
-					assert _mapper is not None
+				except Exception as _e:
+					_mapper = None
+					logger.debug(f'from_yaml {cls.__name__}: '
+						f'inspect failed: {_e}')
+				if _mapper is not None:
+					null_lists = {
+						k for k in _mapper.relationships.keys()
+						if k in data and data[k] is None}
+					if null_lists:
+						raise Exception(
+							f'list keys have null values '
+							f'(use an empty list [] instead): '
+							f'{null_lists}')
 					_vals = {k: v for k, v in _mapper.validators.items()}
 					logger.debug(
 						f'from_yaml {cls.__name__}: '
 						f'mapper_validators={_vals} '
 						f'data_keys={list(data.keys())}')
-				except Exception as _e:
-					logger.debug(f'from_yaml {cls.__name__}: '
-						f'inspect failed: {_e}')
 				# force mapper configuration and check init
 				from sqlalchemy.orm import configure_mappers
 				configure_mappers()
@@ -274,7 +290,14 @@ class YAMLAlchemy:
 				# dev: note that this might be a bit clunky or inefficient
 				instance._columns_required = cls._columns_required
 				instance._columns_all = cls._columns_all
-				instance.__tablename__ = cls.__tablename__
+				# STI children have __tablename__ = None; fall back to
+				#   the yaml_tag (without the leading !) for display
+				tn = cls.__tablename__
+				if tn is None:
+					tag = getattr(cls, 'yaml_tag', None)
+					if tag and tag.startswith('!'):
+						tn = tag[1:]
+				instance.__tablename__ = tn
 			# store rows by table name
 			cls.__rows__[cls].append(weakref.ref(instance))
 			return instance
