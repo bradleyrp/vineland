@@ -146,6 +146,19 @@ def _get_ref_name(tp) -> str:
 		return tp.__forward_arg__
 	return tp.__name__
 
+def _unwrap_optional(tp):
+	"""
+	If tp is X | None (Union[X, None]), return (X, True).
+	Otherwise return (tp, False).
+	"""
+	import types
+	origin = get_origin(tp)
+	if origin is typing.Union or isinstance(tp, types.UnionType):
+		args = [a for a in get_args(tp) if a is not type(None)]
+		if len(args) == 1:
+			return args[0], True
+	return tp, False
+
 def _resolve_annotation(ann):
 	"""
 	Parse an annotation into (base_type, markers).
@@ -530,7 +543,10 @@ class Schema:
 				col_kwargs: dict[str, Any] = {}
 				col_args = []
 
-				nullable = has_default and default_val is None
+				# unwrap X | None to detect optional fields
+				base_type, is_optional = _unwrap_optional(base_type)
+				nullable = is_optional or (
+					has_default and default_val is None)
 				col_kwargs['nullable'] = nullable
 
 				# process markers
