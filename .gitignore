@@ -1,5 +1,5 @@
 # ignore setuptools_scm version
-vineland/_version.py
+_version.py
 # ignore virtual environment
 .venv/
 # ignore temporary files
