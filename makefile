@@ -134,10 +134,14 @@ cleanall:
 #   via https://click.palletsprojects.com/en/8.1.x/shell-completion/
 #   note that this is activated by go.sh but not standard venv activation
 define AUTOCOMPLETE_HOOKS
-autoload -Uz compinit && compinit
-eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
-_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}
-source ${CONFIG_COMPLETION}
+if [ -n "$$ZSH_VERSION" ]; then
+  autoload -Uz compinit && compinit
+  _${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.zsh
+  source ${CONFIG_COMPLETION}.zsh
+elif [ -n "$$BASH_VERSION" ]; then
+  _${CLI_HOOK_UPPER}_COMPLETE=bash_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.bash
+  source ${CONFIG_COMPLETION}.bash
+fi
 endef
 export AUTOCOMPLETE_HOOKS
 
