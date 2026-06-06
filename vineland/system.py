@@ -7,7 +7,7 @@ import logging
 from threading import Thread
 logger = logging.getLogger(__name__)
 
-def basher(cmd, *, cwd=None, text=True, check=False):
+def basher(cmd, *, cwd=None, text=True, check=False, env=None):
 	"""
 	Run a BASH command while streaming and capturing the output.
 	"""
@@ -16,7 +16,8 @@ def basher(cmd, *, cwd=None, text=True, check=False):
 		stdout=subprocess.PIPE,
 		stderr=subprocess.PIPE,
 		cwd=cwd,
-		text=text)
+		text=text,
+		env=env)
 
 	stdout_lines = []
 	stderr_lines = []
