@@ -100,8 +100,16 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 	if hasattr(base, '_finalize'):
 		base._finalize()
 	if 'document' not in base.__tables__:
-		from vineland.truss.truss import make_truss_document
-		make_truss_document(base)
+		# only create the document wrapper if tables have inter-table
+		#   relationships, since standalone flat schemas do not need it
+		has_relations = any(
+			any(col.foreign_keys
+				for col in cls.__table__.columns)
+			for cls in base.__tables__.values()
+			if hasattr(cls, '__table__'))
+		if has_relations:
+			from vineland.truss.truss import make_truss_document
+			make_truss_document(base)
 	schema_obj = getattr(base, '_schema', None)
 	blueprint_map = {}
 	if schema_obj is not None:
@@ -213,19 +221,36 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 		obj_def['additionalProperties'] = False
 		defs[table_name] = obj_def
 	# build root schema from _table_order
-	root_props = {}
-	for table_name in table_order:
-		root_props[table_name] = {
+	if table_order:
+		root_props = {}
+		for table_name in table_order:
+			root_props[table_name] = {
+				'type': 'array',
+				'items': {'$ref': f'#/$defs/{table_name}'},
+			}
+		result = {
+			'$schema': 'https://json-schema.org/draft/2020-12/schema',
+			'type': 'object',
+			'properties': root_props,
+			'additionalProperties': False,
+			'$defs': defs,
+		}
+	elif len(defs) == 1:
+		table_name = next(iter(defs))
+		result = {
+			'$schema': 'https://json-schema.org/draft/2020-12/schema',
 			'type': 'array',
 			'items': {'$ref': f'#/$defs/{table_name}'},
+			'$defs': defs,
 		}
-	result = {
-		'$schema': 'https://json-schema.org/draft/2020-12/schema',
-		'type': 'object',
-		'properties': root_props,
-		'additionalProperties': False,
-		'$defs': defs,
-	}
+	else:
+		result = {
+			'$schema': 'https://json-schema.org/draft/2020-12/schema',
+			'type': 'array',
+			'items': {'oneOf': [
+				{'$ref': f'#/$defs/{name}'} for name in defs]},
+			'$defs': defs,
+		}
 	if title:
 		result['title'] = title
 	return result

@@ -28,6 +28,7 @@ from vineland.truss.settings import makefile_s
 from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
+from vineland.truss.schema import _snake_case
 from vineland import import_remote
 import traceback
 
@@ -602,6 +603,10 @@ def make_server(target,**kwargs):
 		types.TEXT_DOCUMENT_COMPLETION,
 		types.CompletionOptions(trigger_characters=['!', ':', ' ']),)(
 			completions_bare)
+	global definition
+	definition = server.feature(
+		types.TEXT_DOCUMENT_DEFINITION)(
+			definition_bare)
 
 ### LSP PULL SERVER
 
@@ -1007,6 +1012,72 @@ def completions_bare(  # noqa: C901
 								f'{len(items)} items')
 							return items
 	return []
+
+def definition_bare(
+	ls: PullDiagnosticServer,
+	params: types.DefinitionParams):
+	"""
+	Jump from a YAML key to its definition in the Python schema source.
+	"""
+	import inspect
+	document = ls.workspace.get_text_document(params.text_document.uri)
+	current_line = document.lines[params.position.line].rstrip('\n')
+	stripped = current_line.strip()
+	# extract the key name from a line like "  roaster: value"
+	if ':' not in stripped or stripped.startswith('-'):
+		return None
+	key_name = stripped.split(':')[0].strip()
+	if not key_name.isidentifier():
+		return None
+	# find which table this key belongs to
+	parent_tag = None
+	if ls.data_raw is not None:
+		parent_tag = _find_parent_table(
+			ls.data_raw, params.position.line)
+	if not parent_tag:
+		# standalone flat schema: use the single table if there is one
+		tables = [k for k in ls.state.index
+			if k != 'document']
+		if len(tables) == 1:
+			parent_tag = tables[0]
+	if not parent_tag or parent_tag not in ls.state.index:
+		return None
+	# find the blueprint class for this table
+	schema_obj = getattr(ls.state.base, '_schema', None)
+	if schema_obj is None:
+		return None
+	blueprint = None
+	for bp_name, bp in schema_obj._blueprint_map.items():
+		bp_table = bp.__dict__.get(
+			'__tablename__', _snake_case(bp_name))
+		if bp_table == parent_tag:
+			blueprint = bp
+			break
+	if blueprint is None:
+		return None
+	# find the source line for this field
+	try:
+		source_file = inspect.getfile(blueprint)
+		source_lines, start_line = inspect.getsourcelines(blueprint)
+	except (TypeError, OSError):
+		return None
+	target_line = None
+	for i, line in enumerate(source_lines):
+		# match "field_name:" or "field_name =" at class body indent
+		line_stripped = line.strip()
+		if (line_stripped.startswith(f'{key_name}:')
+			or line_stripped.startswith(f'{key_name} :')):
+			target_line = start_line + i - 1
+			break
+	if target_line is None:
+		return None
+	return types.Location(
+		uri=Path(source_file).as_uri(),
+		range=types.Range(
+			start=types.Position(
+				line=target_line, character=0),
+			end=types.Position(
+				line=target_line, character=0)))
 
 ### SANDBOX
 
