@@ -1,5 +1,5 @@
 # ignore setuptools_scm version
-vineland/_version.py
+_version.py
 # ignore virtual environment
 .venv/
 # ignore temporary files
@@ -11,7 +11,7 @@ tmpdir/
 __pycache__
 *.egg-info
 # ignore sublime text workspace
-vl.sublime-workspace
+*.sublime-workspace
 # ignore the default "vv interact" target
 dev*.py
 # ignore build directory
