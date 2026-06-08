@@ -881,7 +881,7 @@ class Schema:
 			if constructor is not None:
 				y.Constructor.add_constructor(tag, constructor)
 
-		# phase 9: attach schema and return Base
+		# phase 9: attach schema reference and return Base
 		Base._schema = self
 		return Base
 

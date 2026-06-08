@@ -78,8 +78,8 @@ def get_truss_target(target):
 	else:
 		raise AssertionError(f'cannot understand target type: {target}')
 
-def lsp_start(*,target_ask,filename=None,debug_mode=False):
-	make_server(debug_mode=debug_mode,target=target_ask)
+def lsp_start(*,target_ask,extras=(),filename=None,debug_mode=False):
+	make_server(debug_mode=debug_mode,target=target_ask,extras=extras)
 	if debug_mode:
 		logger.setLevel(logging.DEBUG)
 	if filename is None:
@@ -318,9 +318,10 @@ class LSPState:
 		self.index = {}
 		self.coords2to1: Any = None
 		self.do_exist_check = False
+		self.extra_indexes = []
 		self.get_truss(self.target)
 		# quiet failure to protect the LSP server if we cannot load the Base
-		# without this protection, it spams the user with repetitive failures
+		#   without this protection. it spams the user with repetitive failures
 		if self.base is None:
 			return
 		self.get_engine()
@@ -350,6 +351,65 @@ class LSPState:
 		from vineland.truss.truss import get_yaml
 		self.yaml = get_yaml(self.base)
 		self.yaml_validator = make_yaml_validator(self.base)
+
+	def add_extra_target(self, target):
+		"""
+		Load an additional schema target and merge its templates into
+		the index. Extracts templates for autocompletion without
+		creating a document wrapper, avoiding conflicts with the
+		primary target.
+		"""
+		try:
+			base = get_truss_target(target)
+		except Exception as exc:
+			logger.critical(
+				f'quiet failure loading extra target {target}: {exc}')
+			return
+		base.__tables__  # noqa: B018
+		extra_index = {}
+		for name, cls in base.__tables__.items():
+			key = getattr(cls, '__tablename__', name)
+			if key == 'document':
+				continue
+			extra_index[key] = dict(cls=cls)
+			table = base.metadata.tables.get(key)
+			if table is None:
+				continue
+			cols = [c.name for c in table.columns
+				if c.name not in ('id', 'document_id')
+				and not c.foreign_keys]
+			fk_targets = getattr(cls, '_fk_targets', {})
+			if fk_targets:
+				fk_col_to_base = {
+					fk_col: base_name
+					for base_name, (fk_col, _)
+					in fk_targets.items()}
+				cols = [fk_col_to_base.get(c, c)
+					for c in cols]
+			lines = [f'- !{key}']
+			for col in cols:
+				lines.append(f'  {col}:')
+			for rel in cls.__mapper__.relationships:
+				if rel.direction.name != 'ONETOMANY':
+					continue
+				rel_table = rel.mapper.class_.__tablename__
+				if rel_table not in base.__tables__:
+					continue
+				lines.append(f'  {rel.key}:')
+				lines.append(f'  - !{rel_table}')
+				child_table = base.metadata.tables.get(
+					rel_table)
+				if child_table is not None:
+					child_cols = [
+						c.name for c in child_table.columns
+						if c.name not in (
+							'id', 'document_id')
+						and not c.foreign_keys]
+					for cc in child_cols:
+						lines.append(f'    {cc}:')
+			text_out = '\n'.join(lines) + '\n'
+			extra_index[key]['template'] = text_out
+		self.index.update(extra_index)
 
 	def get_tables(self):
 		"""
@@ -567,7 +627,7 @@ class MockLSPServerDocument:
 		self.lines = text.splitlines()
 		self.version = None
 
-def make_server(target,**kwargs):
+def make_server(target,extras=(),**kwargs):
 	"""
 	Prepare the global `server` variable to decorate LSP utility functions.
 	"""
@@ -577,6 +637,7 @@ def make_server(target,**kwargs):
 	server = PullDiagnosticServer(
 		"diagnostic-server", "v1",
 		target=target,
+		extras=extras,
 		debug_mode=kwargs.get('debug_mode',False),)
 	global did_open
 	global did_change
@@ -612,12 +673,14 @@ def make_server(target,**kwargs):
 
 class PullDiagnosticServer(LanguageServer):
 
-	def __init__(self, *args, target=None, **kwargs):
+	def __init__(self, *args, target=None, extras=(), **kwargs):
 		logger.debug('building PullDiagnosticServer')
 		self.debug_mode = kwargs.pop('debug_mode',False)
 		super().__init__(*args, **kwargs)
 		self.diagnostics = {}
 		self.state = LSPState(target=target,debug_mode=self.debug_mode)
+		for extra in extras:
+			self.state.add_extra_target(extra)
 		self.data_raw = None
 		logger.debug('building PullDiagnosticServer done')
 

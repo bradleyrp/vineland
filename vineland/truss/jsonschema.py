@@ -32,8 +32,8 @@ _SA_TO_JSON = {
 
 def _unwrap_optional(ann):
 	"""
-	Unwrap X | None to X. Returns the inner type if the annotation is an
-	optional union, otherwise returns the annotation unchanged.
+	Unwrap X | None to X. Returns the inner type if the annotation is
+	an optional union, otherwise returns the annotation unchanged.
 	"""
 	origin = get_origin(ann)
 	if origin is types.UnionType or origin is typing.Union:
@@ -44,15 +44,21 @@ def _unwrap_optional(ann):
 
 def _json_type_for_column(col):
 	"""
-	Map a SQLAlchemy column to a JSON Schema type dict.
+	Map a SQLAlchemy column to a JSON Schema type dict. String
+	columns also accept numbers because YAML auto-types bare values
+	like 2024.03 as floats.
 	"""
 	for sa_type, js_type in _SA_TO_JSON.items():
 		if isinstance(col.type, sa_type):
-			result: dict[str, str | int] = dict(js_type)
-			if isinstance(col.type, String) and col.type.length:
-				result['maxLength'] = int(col.type.length)
+			if isinstance(col.type, String):
+				result: dict[str, str | int | list] = {
+					'type': ['string', 'number']}
+				if col.type.length:
+					result['maxLength'] = int(col.type.length)
+				return result
+			result = dict(js_type)
 			return result
-	return {'type': 'string'}
+	return {'type': ['string', 'number']}
 
 def _auto_describe(base_type, markers):
 	"""
@@ -92,24 +98,14 @@ def _get_field_desc(markers, base_type, all_markers):
 
 def generate_json_schema(base, *, title=None):  # noqa: C901
 	"""
-	Generate a JSON Schema dict from a finalized truss Base.
-	The schema validates document structure by position in the tree, not by YAML
-	tag. Table definitions go in $defs, root properties come from _table_order.
+	Generate a JSON Schema dict from a finalized truss Base. The
+	schema validates document structure by position in the tree, not
+	by YAML tag. Table definitions go in $defs, root properties come
+	from _table_order.
 	"""
-	# ensure finalization and document creation (adds join tables)
+	# ensure finalization
 	if hasattr(base, '_finalize'):
 		base._finalize()
-	if 'document' not in base.__tables__:
-		# only create the document wrapper if tables have inter-table
-		#   relationships, since standalone flat schemas do not need it
-		has_relations = any(
-			any(col.foreign_keys
-				for col in cls.__table__.columns)
-			for cls in base.__tables__.values()
-			if hasattr(cls, '__table__'))
-		if has_relations:
-			from vineland.truss.truss import make_truss_document
-			make_truss_document(base)
 	schema_obj = getattr(base, '_schema', None)
 	blueprint_map = {}
 	if schema_obj is not None:
@@ -179,13 +175,31 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 			# get description from blueprint annotations
 			field_name = col.name
 			if field_name in annotations:
-				ann = _unwrap_optional(annotations[field_name])
+				raw_ann = annotations[field_name]
+				ann = _unwrap_optional(raw_ann)
 				_, markers = _resolve_annotation(ann)
 				kind, *rest = _classify_field(ann)
 				if kind == 'column':
 					base_type = rest[0]
+					if get_origin(base_type) is list:
+						prop = {'type': 'array',
+							'items': {'type': 'string'}}
 					prop['description'] = _get_field_desc(
 						markers, base_type, markers)
+				if ann is not raw_ann and 'type' in prop:
+					types = prop['type']
+					if isinstance(types, list):
+						if 'null' not in types:
+							types.append('null')
+					else:
+						prop['type'] = [types, 'null']
+			if col.nullable and 'type' in prop:
+				types = prop['type']
+				if isinstance(types, list):
+					if 'null' not in types:
+						types.append('null')
+				else:
+					prop['type'] = [types, 'null']
 			if field_name in columns_required:
 				required.append(field_name)
 			props[field_name] = prop
@@ -247,8 +261,10 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 		result = {
 			'$schema': 'https://json-schema.org/draft/2020-12/schema',
 			'type': 'array',
-			'items': {'oneOf': [
-				{'$ref': f'#/$defs/{name}'} for name in defs]},
+			'items': {
+				'oneOf': [
+					{'$ref': f'#/$defs/{t}'} for t in defs],
+			},
 			'$defs': defs,
 		}
 	if title:
