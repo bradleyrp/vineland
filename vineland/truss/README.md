@@ -314,6 +314,150 @@ You can also validate a YAML file from the command line without starting the LSP
 vv truss lsp validate -t schema.py -f data.yaml
 ```
 
-## Future Work
+## Semantic schema hooks
+
+The standard truss LSP validates YAML structure against a schema: missing keys, unrecognized tags, and database constraints. Schema hooks extend this to validate the *content* of text lines within YAML documents, enabling diagnostics, hover information, code actions, and computed annotations for line-oriented data formats stored in YAML. This semantic annotation complements the schema itself and makes it possible to create more regimented data types without formally tagging them.
+
+The hook system is built on the `Schema` class rather than `TrussBase`. A schema with hooks does not need to define any table classes. It registers a custom YAML tag, a line parser, and one or more hooks that the LSP server calls for documents matching that tag.
+
+### Overview
+
+The hooks form a pipeline. The raw parser is the foundation; the other hooks operate on the dicts it returns.
+
+| Decorator | Signature | Purpose |
+|---|---|---|
+| `@schema.raw_parser` | `f(line) -> dict or None` | Parse each line into a structured dict |
+| `@schema.data_provider(name)` | `f() -> data` | Load external data at LSP startup |
+| `@schema.diagnostic_hook` | `f(parsed, providers) -> [diags]` | Per-line warnings and errors |
+| `@schema.document_diagnostic_hook` | `f(all_parsed, providers) -> [diags]` | Cross-line computed annotations |
+| `@schema.hover_hook` | `f(parsed, providers) -> str or None` | Hover text for a line |
+| `@schema.code_action_hook` | `f(line_idx, lines, providers) -> [actions]` | Quick-fix code actions |
+
+### Minimal example
+
+This example defines a schema for an inventory log stored in YAML. Each line in the log is `item qty`. The schema validates items against a known catalog, shows prices on hover, annotates the document with a total count, and offers to remove unknown items.
+
+#### Schema definition
+
+``` python
+from vineland.truss.schema import Schema
+
+schema = Schema()
+
+schema.register_tag('!inventory', 'mapping')
+
+@schema.raw_parser
+def parse_line(line):
+    stripped = line.strip()
+    if not stripped or stripped.startswith('#'):
+        return None
+    parts = stripped.split()
+    if len(parts) == 2:
+        return {'type': 'entry', 'name': parts[0], 'qty': parts[1]}
+    return None
+
+@schema.data_provider('catalog')
+def load_catalog():
+    return {'widget': 10, 'gizmo': 25}
+
+@schema.diagnostic_hook
+def check_entry(parsed, providers):
+    if parsed.get('type') != 'entry':
+        return []
+    catalog = providers.get('catalog', {})
+    if parsed['name'] not in catalog:
+        return [{'message': f'{parsed["name"]!r} is not a known item',
+            'severity': 'warning'}]
+    return []
+
+@schema.document_diagnostic_hook
+def check_totals(all_parsed, providers):
+    count = sum(1 for _, p in all_parsed if p.get('type') == 'entry')
+    if count:
+        return [{'message': f'{count} items', 'severity': 'info', 'line': 0}]
+    return []
+
+@schema.hover_hook
+def hover_entry(parsed, providers):
+    if parsed.get('type') != 'entry':
+        return None
+    catalog = providers.get('catalog', {})
+    price = catalog.get(parsed['name'])
+    if price is None:
+        return None
+    qty = int(parsed['qty'])
+    return f"**{parsed['name']}** ${price} x {qty} = ${price * qty}"
+
+@schema.code_action_hook
+def suggest_fix(line_idx, lines, providers):
+    stripped = lines[line_idx].strip()
+    if not stripped or stripped.startswith('#'):
+        return []
+    parts = stripped.split()
+    catalog = providers.get('catalog', {})
+    if parts[0] not in catalog:
+        return [{'title': f'Remove unknown item {parts[0]!r}',
+            'edits': [{'start_line': line_idx,
+                'end_line': line_idx + 1, 'text': ''}]}]
+    return []
+
+Base = schema.base()
+```
+
+#### Example YAML document
+
+``` yaml
+--- !inventory
+2026.06.28:
+  widget 5
+  gizmo 2
+  sprocket 1
+```
+
+In this example, the LSP would show a warning on `sprocket 1` because the catalog data provider does not include it, display `2 items` as an info annotation on the first line via the document diagnostic hook, show `**widget** $10 x 5 = $50` on hover, and offer a quick fix to remove the `sprocket` line.
+
+### Template fields
+
+A schema table class can define `__template_fields__` to control which fields appear in the LSP completion template. Without this attribute, the template includes all fields. This is useful for tables with many optional fields where only a core subset is typically filled in.
+
+``` python
+@schema.table
+class Food:
+    __tablename__ = "food"
+    __template_fields__ = ['name', 'serving', 'energy', 'protein']
+    name: str | None = None
+    serving: str | None = None
+    energy: str | None = None
+    fat: str | None = None
+    protein: str | None = None
+    # ... many more optional fields
+```
+
+The LSP completion for `- !food` would insert only the four fields listed in `__template_fields__`, not the full set.
+
+### Empty schemas
+
+A `Schema` that registers only custom tags and hooks without defining any table classes produces a Base with no SQLAlchemy models. The JSON schema generator handles this case by returning a minimal schema with just the `$schema` key, so that `generate_json_schema` does not fail for hook-only schemas.
+
+### Connecting to the LSP
+
+Hook schemas are connected to the LSP server via the `extras` parameter on `make_server` or `PullDiagnosticServer`. The primary schema provides YAML structure validation; extra schemas provide hook-based features for documents whose first line contains a matching custom tag.
+
+``` python
+from vineland.truss.lsp import make_server
+
+make_server(
+    target='myapp.models',
+    extras=['myapp.food'],
+)
+```
+
+The LSP server loads data providers from all schemas at startup and routes diagnostic, hover, and code action requests to the appropriate hooks based on the YAML tag in the first line of each document.
+
+### Tests
+
+Tests for the hook API are in `vineland.truss.tests.test_schema_hooks`, run via `test_hooks_schema.py` in a subprocess to avoid YAML tag conflicts with the other schema tests.
+
+## Future work
 
 In the future, this code requires some development. We need to index all of the possible relationships that it can use. We currently store one-to-many relationships in a nested format in YAML with separate join tables for many-to-many relationships, but more rigorous testing would be important. It is also important to ensure that the LSP features could be woven into the repository that hosts the schema or accessed via the `vineland` config files.

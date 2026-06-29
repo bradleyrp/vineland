@@ -57,14 +57,16 @@ def cli(ctx,debug):
 
 @cli.command('start')
 @click.option('--target','-t','target_ask',type=str,required=True)
+@click.option('--extra','-e','extras',type=str,multiple=True)
 @click.option('--file','-f','filename',type=str,default=None)
 @click.option('--debug','-D','debug_mode',is_flag=True,default=False)
-def start_cli(*,target_ask,filename,debug_mode=False):
+def start_cli(*,target_ask,extras,filename,debug_mode=False):
 	"""
 	Entrypoint for starting an LSP instance.
 	"""
 	return lsp_start(
 		target_ask=target_ask,
+		extras=extras,
 		filename=filename,
 		debug_mode=debug_mode,)
 
