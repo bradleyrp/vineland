@@ -36,6 +36,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
 	from pygls.server import ServerErrors
 
+_SEVERITY_MAP = {
+	'error': types.DiagnosticSeverity.Error,
+	'warning': types.DiagnosticSeverity.Warning,
+	'info': types.DiagnosticSeverity.Information,
+	'hint': types.DiagnosticSeverity.Hint,
+}
+
 ### SETTINGS
 
 debug_yaml_keys_annotation = False
@@ -319,6 +326,9 @@ class LSPState:
 		self.coords2to1: Any = None
 		self.do_exist_check = False
 		self.extra_indexes = []
+		# additions for semantic hooks
+		self.extra_schemas = []
+		self.provider_data = {}
 		self.get_truss(self.target)
 		# quiet failure to protect the LSP server if we cannot load the Base
 		#   without this protection. it spams the user with repetitive failures
@@ -410,6 +420,54 @@ class LSPState:
 			text_out = '\n'.join(lines) + '\n'
 			extra_index[key]['template'] = text_out
 		self.index.update(extra_index)
+		extra_schema = getattr(base, '_schema', None)
+		if extra_schema is not None:
+			self.extra_schemas.append(extra_schema)
+
+	@property
+	def schema(self):
+		"""
+		Return the Schema object attached to the Base, or None.
+		"""
+		return getattr(self.base, '_schema', None)
+
+	@property
+	def all_schemas(self):
+		"""
+		Return the primary schema plus any extra schemas that have
+		hooks registered.
+		"""
+		schemas = []
+		primary = self.schema
+		if primary is not None:
+			schemas.append(primary)
+		schemas.extend(self.extra_schemas)
+		return schemas
+
+	def _hooked_schemas(self, document, hook_attr):
+		"""
+		Return schemas whose tag appears in the first line of the
+		document and that have both a raw_parser and the named hook.
+		"""
+		first_line = document.lines[0] if document.lines else ''
+		return [s for s in self.all_schemas
+			if s._raw_parser
+			and getattr(s, hook_attr, None)
+			and any(t.split()[0] in first_line
+				for t in s.yaml_custom_tags)]
+
+	def _load_data_providers(self):
+		"""
+		Run registered data provider functions from all schemas and
+		store results for use by hover and diagnostic hooks.
+		"""
+		for schema in self.all_schemas:
+			for name, func in schema._data_providers.items():
+				try:
+					self.provider_data[name] = func()
+				except Exception as exc:
+					logger.warning(
+						f'data provider {name!r} failed: {exc}')
 
 	def get_tables(self):
 		"""
@@ -459,6 +517,18 @@ class LSPState:
 			for base_name, (fk_col, _) in fk_targets.items():
 				text_out = text_out.replace(
 					f'  {fk_col}:', f'  {base_name}:')
+			template_fields = getattr(item, '__template_fields__', None)
+			if template_fields is not None:
+				allowed = set(template_fields)
+				filtered = []
+				for tl in text_out.split('\n'):
+					if tl.startswith('- !') or not tl.strip():
+						filtered.append(tl)
+						continue
+					field = tl.split(':')[0].strip()
+					if field in allowed:
+						filtered.append(tl)
+				text_out = '\n'.join(filtered)
 			self.index[key]['template'] = text_out
 
 	def get_engine(self):
@@ -668,6 +738,14 @@ def make_server(target,extras=(),**kwargs):
 	definition = server.feature(
 		types.TEXT_DOCUMENT_DEFINITION)(
 			definition_bare)
+	global hover
+	hover = server.feature(
+		types.TEXT_DOCUMENT_HOVER)(
+			hover_bare)
+	global code_action
+	code_action = server.feature(
+		types.TEXT_DOCUMENT_CODE_ACTION)(
+			code_action_bare)
 
 ### LSP PULL SERVER
 
@@ -681,6 +759,7 @@ class PullDiagnosticServer(LanguageServer):
 		self.state = LSPState(target=target,debug_mode=self.debug_mode)
 		for extra in extras:
 			self.state.add_extra_target(extra)
+		self.state._load_data_providers()
 		self.data_raw = None
 		logger.debug('building PullDiagnosticServer done')
 
@@ -734,8 +813,78 @@ class PullDiagnosticServer(LanguageServer):
 				diagnostics=diagnostics,
 				data_raw=self.data_raw,
 				debug_mode=self.debug_mode)
+		diagnostics = self._run_diagnostic_hook(document, diagnostics)
 		if previous != diagnostics:
 			self.diagnostics[document.uri] = (document.version, diagnostics)
+		return diagnostics
+
+	def _make_diagnostic(self, message, severity_str, line_idx,
+			line_text, default_severity='warning'):
+		"""
+		Build a types.Diagnostic from hook output fields.
+		"""
+		severity = _SEVERITY_MAP.get(
+			severity_str or default_severity,
+			_SEVERITY_MAP[default_severity])
+		return types.Diagnostic(
+			message=message,
+			severity=severity,
+			range=types.Range(
+				start=types.Position(
+					line=line_idx, character=0),
+				end=types.Position(
+					line=line_idx,
+					character=len(line_text))))
+
+	def _run_diagnostic_hook(self, document, diagnostics):
+		"""
+		Run per-line and document-level diagnostic hooks, parsing
+		each line once per schema.
+		"""
+		hooked = self.state._hooked_schemas(
+			document, '_diagnostic_hook')
+		doc_hooked = self.state._hooked_schemas(
+			document, '_document_diagnostic_hook')
+		if not hooked and not doc_hooked:
+			return diagnostics
+		# schemas that need parsed lines for either hook type
+		need_parse = set(id(s) for s in hooked) | set(
+			id(s) for s in doc_hooked)
+		all_schemas = {id(s): s for s in hooked + doc_hooked}
+		all_parsed = {id(s): [] for s in doc_hooked}
+		for line_idx, line in enumerate(document.lines):
+			for sid, schema in all_schemas.items():
+				if sid not in need_parse:
+					continue
+				parsed = schema._raw_parser(line)
+				if parsed is None:
+					continue
+				if schema in hooked:
+					results = schema._diagnostic_hook(
+						parsed, self.state.provider_data)
+					for item in (results or []):
+						diagnostics.append(
+							self._make_diagnostic(
+								item['message'],
+								item.get('severity'),
+								line_idx, line))
+				if sid in all_parsed:
+					all_parsed[sid].append(
+						(line_idx, parsed))
+		for schema in doc_hooked:
+			results = schema._document_diagnostic_hook(
+				all_parsed[id(schema)],
+				self.state.provider_data)
+			for item in (results or []):
+				li = item.get('line', 0)
+				line_text = (document.lines[li]
+					if li < len(document.lines) else '')
+				diagnostics.append(
+					self._make_diagnostic(
+						item['message'],
+						item.get('severity'),
+						li, line_text,
+						default_severity='hint'))
 		return diagnostics
 
 	def parse_validate(  # noqa: C901
@@ -964,6 +1113,72 @@ def workspace_diagnostic_bare(
 	delivered via push (publishDiagnostics).
 	"""
 	return types.WorkspaceDiagnosticReport(items=[])
+
+def hover_bare(
+	ls: PullDiagnosticServer,
+	params: types.HoverParams):
+	"""
+	Provide hover information for raw entry strings. Tries each
+	schema's raw_parser and hover_hook until one matches.
+	"""
+	doc = ls.workspace.get_text_document(params.text_document.uri)
+	line_idx = params.position.line
+	if line_idx >= len(doc.lines):
+		return None
+	line = doc.lines[line_idx]
+	for schema in ls.state._hooked_schemas(doc, '_hover_hook'):
+		parsed = schema._raw_parser(line)
+		if parsed is None:
+			continue
+		text = schema._hover_hook(parsed, ls.state.provider_data)
+		if text is None:
+			continue
+		return types.Hover(
+			contents=types.MarkupContent(
+				kind=types.MarkupKind.Markdown,
+				value=text),
+			range=types.Range(
+				start=types.Position(line=line_idx, character=0),
+				end=types.Position(
+					line=line_idx, character=len(line))))
+	return None
+
+def code_action_bare(
+	ls: PullDiagnosticServer,
+	params: types.CodeActionParams):
+	"""
+	Provide code actions from schema hooks. Each hook receives the
+	cursor line index, the document lines, and provider data, and
+	returns actions with text edits.
+	"""
+	doc = ls.workspace.get_text_document(params.text_document.uri)
+	line_idx = params.range.start.line
+	if not doc.lines:
+		return []
+	actions = []
+	for schema in ls.state._hooked_schemas(
+			doc, '_code_action_hook'):
+		results = schema._code_action_hook(
+			line_idx, doc.lines, ls.state.provider_data)
+		for item in (results or []):
+			edits = []
+			for edit in item.get('edits', []):
+				edits.append(types.TextEdit(
+					range=types.Range(
+						start=types.Position(
+							line=edit['start_line'],
+							character=0),
+						end=types.Position(
+							line=edit['end_line'],
+							character=0)),
+					new_text=edit['text']))
+			actions.append(types.CodeAction(
+				title=item['title'],
+				kind=types.CodeActionKind.QuickFix,
+				edit=types.WorkspaceEdit(
+					changes={
+						params.text_document.uri: edits})))
+	return actions
 
 def completions_bare(  # noqa: C901
 	ls: PullDiagnosticServer,
