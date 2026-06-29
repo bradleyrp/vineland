@@ -36,6 +36,10 @@ from vineland import classprop
 
 # pyright: reportAttributeAccessIssue=false
 
+# ATTRIBUTION: via anthropic claude code opus 4.6. single table inheritance
+#   support and mapper debugging were added by AI, building on the existing
+#   human-authored architecture
+
 # default YAML instance for non-schema uses (config, settings)
 import warnings
 from ruamel.yaml.error import ReusedAnchorWarning

@@ -36,6 +36,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
 	from pygls.server import ServerErrors
 
+# ATTRIBUTION: via anthropic claude code opus 4.6. the hooks integration,
+#   including hover_bare, code_action_bare, _run_diagnostic_hook,
+#   _hooked_schemas, _load_data_providers, and _make_diagnostic, was
+#   contributed by AI. the pull-diagnostic LSP server, completions, and
+#   definition features are human-authored
+
 _SEVERITY_MAP = {
 	'error': types.DiagnosticSeverity.Error,
 	'warning': types.DiagnosticSeverity.Warning,

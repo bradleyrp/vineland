@@ -8,6 +8,10 @@ Provides tree traversal and error classification that can be used by the LSP and
 by truss_load for developer-friendly error messages.
 """
 
+# ATTRIBUTION: via anthropic claude code opus 4.5/4.6. this module was
+#   extracted from the author's lsp.py by AI, which refactored the
+#   human-authored validation logic into a reusable module
+
 import copy
 import logging
 from collections.abc import Sequence
