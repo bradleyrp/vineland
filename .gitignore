@@ -11,7 +11,7 @@ tmpdir/
 __pycache__
 *.egg-info
 # ignore sublime text workspace
-vl.sublime-workspace
+*.sublime-workspace
 # ignore the default "vv interact" target
 dev*.py
 # ignore build directory

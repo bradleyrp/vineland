@@ -128,8 +128,8 @@ def truss_config(func=None, *, key='_truss_config'):
 @truss_config
 def truss_store_init(*,path,name,_truss_config=None):
 	"""
-	Create a truss store. When config is None, the default location
-	at `~/.config/vineland/settings.yaml` is used.
+	Create a truss store. When config is None, the default location at
+	`~/.config/vineland/settings.yaml` is used.
 	"""
 	path = Path(path).expanduser().absolute()
 	with TrussDB(Base, _truss_config) as db:
@@ -144,8 +144,8 @@ def truss_store_init(*,path,name,_truss_config=None):
 @truss_config
 def truss_finder(*,path=None,name=None,_truss_config=None):
 	"""
-	Locate a truss by name or path. When config is None, the default
-	location at `~/.config/vineland/settings.yaml` is used.
+	Locate a truss by name or path. When config is None, the default location at
+	`~/.config/vineland/settings.yaml` is used.
 	"""
 	kwargs = {k: v for k, v in {'name': name, 'path': path}.items()
 		if v is not None}
@@ -160,9 +160,9 @@ def truss_finder(*,path=None,name=None,_truss_config=None):
 def truss_update_sublime_project(schema, project_file):
 	"""
 	Update a sublime project file with yaml custom tags from a schema.
-	Uses JSON5 round-trip parsing to preserve comments and formatting.
-	If yaml.customTags is missing, it is added after the last `yaml.*` sibling
-	key in the LSP-yaml settings block.
+	Uses JSON5 round-trip parsing to preserve comments and formatting. If
+	yaml.customTags is missing, it is added after the last `yaml.*` sibling key
+	in the LSP-yaml settings block.
 	"""
 	from json5.loader import loads as json5_loads
 	from json5.loader import ModelLoader

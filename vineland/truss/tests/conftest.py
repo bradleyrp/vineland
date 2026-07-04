@@ -8,7 +8,7 @@ from vineland.truss.truss import make_truss_document
 
 # test_schema.py registers YAML tags that conflict with test_schema_dsl.py,
 #   so it runs in a subprocess
-collect_ignore = ['test_schema.py', 'sandbox']
+collect_ignore = ['test_schema.py', 'test_schema_hooks.py', 'sandbox']
 
 @pytest.fixture(scope='session')
 def dsl_base():

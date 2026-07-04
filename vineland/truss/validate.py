@@ -8,6 +8,10 @@ Provides tree traversal and error classification that can be used by the LSP and
 by truss_load for developer-friendly error messages.
 """
 
+# ATTRIBUTION: via anthropic claude code opus 4.5/4.6. this module was
+#   extracted from the author's lsp.py by AI, which refactored the
+#   human-authored validation logic into a reusable module
+
 import copy
 import logging
 from collections.abc import Sequence
@@ -22,11 +26,10 @@ logger = logging.getLogger(__name__)
 def make_yaml_validator(base,refresh=False):
 	"""
 	Build a YAML instance that strips truss tags, producing plain dicts and
-	lists instead of typed objects. This replicates the validator YAML used
-	by the LSP. The base argument is the truss DeclarativeBase.
-
-	The result is cached on the base object. Use refresh=True to rebuild the
-	cache after new table classes or custom tags have been registered.
+	lists instead of typed objects. This replicates the validator YAML used by
+	the LSP. The base argument is the truss DeclarativeBase. The result is
+	cached on the base object. Use refresh=True to rebuild the cache after new
+	table classes or custom tags have been registered.
 	"""
 	cached = getattr(base,'_yaml_validator',None)
 	if cached is not None and not refresh:
@@ -223,10 +226,9 @@ def collect_errors(catalog,base,raw=None):
 	Walk catalog nodes, check for exception reports, and classify each error
 	into missing keys and extra keys. When raw is provided, this also checks for
 	unrecognized YAML tags in the raw tree.
-
 	Returns a list of structured error dicts with keys: path, tablename,
-	missing, extra, exception, data. unrecognized tag errors have kind set
-	to "unrecognized_tag".
+	missing, extra, exception, data. unrecognized tag errors have kind set to
+	"unrecognized_tag".
 	"""
 	# check for unrecognized tags in the raw tree
 	tag_errors = []
