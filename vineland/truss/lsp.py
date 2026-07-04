@@ -370,10 +370,9 @@ class LSPState:
 
 	def add_extra_target(self, target):
 		"""
-		Load an additional schema target and merge its templates into
-		the index. Extracts templates for autocompletion without
-		creating a document wrapper, avoiding conflicts with the
-		primary target.
+		Load an additional schema target and merge its templates into the index.
+		Extracts templates for autocompletion without creating a document
+		wrapper, avoiding conflicts with the primary target.
 		"""
 		try:
 			base = get_truss_target(target)
@@ -440,8 +439,8 @@ class LSPState:
 	@property
 	def all_schemas(self):
 		"""
-		Return the primary schema plus any extra schemas that have
-		hooks registered.
+		Return the primary schema plus any extra schemas that have hooks
+		registered.
 		"""
 		schemas = []
 		primary = self.schema
@@ -452,8 +451,8 @@ class LSPState:
 
 	def _hooked_schemas(self, document, hook_attr):
 		"""
-		Return schemas whose tag appears in the first line of the
-		document and that have both a raw_parser and the named hook.
+		Return schemas whose tag appears in the first line of the document and
+		that have both a raw_parser and the named hook.
 		"""
 		first_line = document.lines[0] if document.lines else ''
 		return [s for s in self.all_schemas
@@ -464,8 +463,8 @@ class LSPState:
 
 	def _load_data_providers(self):
 		"""
-		Run registered data provider functions from all schemas and
-		store results for use by hover and diagnostic hooks.
+		Run registered data provider functions from all schemas and store
+		results for use by hover and diagnostic hooks.
 		"""
 		for schema in self.all_schemas:
 			for name, func in schema._data_providers.items():
@@ -844,8 +843,8 @@ class PullDiagnosticServer(LanguageServer):
 
 	def _run_diagnostic_hook(self, document, diagnostics):
 		"""
-		Run per-line and document-level diagnostic hooks, parsing
-		each line once per schema.
+		Run per-line and document-level diagnostic hooks, parsing each line once
+		per schema.
 		"""
 		hooked = self.state._hooked_schemas(
 			document, '_diagnostic_hook')
@@ -1124,8 +1123,8 @@ def hover_bare(
 	ls: PullDiagnosticServer,
 	params: types.HoverParams):
 	"""
-	Provide hover information for raw entry strings. Tries each
-	schema's raw_parser and hover_hook until one matches.
+	Provide hover information for raw entry strings. Tries each schema's
+	raw_parser and hover_hook until one matches.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
 	line_idx = params.position.line
@@ -1153,9 +1152,9 @@ def code_action_bare(
 	ls: PullDiagnosticServer,
 	params: types.CodeActionParams):
 	"""
-	Provide code actions from schema hooks. Each hook receives the
-	cursor line index, the document lines, and provider data, and
-	returns actions with text edits.
+	Provide code actions from schema hooks. Each hook receives the cursor line
+	index, the document lines, and provider data, and returns actions with text
+	edits.
 	"""
 	doc = ls.workspace.get_text_document(params.text_document.uri)
 	line_idx = params.range.start.line

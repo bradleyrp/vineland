@@ -104,8 +104,8 @@ class TrussDB:
 		"""
 		Insert or update an object using its _unique_fields metadata.
 		If a row matching the unique fields already exists, non-unique non-FK
-		columns are updated in place. Otherwise the object is appended to
-		the `getattr(parent,field)` object.
+		columns are updated in place. Otherwise the object is appended to the
+		`getattr(parent,field)` object.
 		"""
 		assert self._session is not None
 		cls = type(obj)

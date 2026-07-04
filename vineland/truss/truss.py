@@ -74,8 +74,8 @@ def get_yaml(base=None):
 	Return a YAML instance. When a truss base is provided, return the per-schema
 	instance so that multiple schemas can register independent tags. When a
 	TrussBase subclass is provided, finalization is triggered automatically so
-	that YAML tags are registered before the instance is returned. Falls back
-	to the default instance for non-schema uses (config, settings).
+	that YAML tags are registered before the instance is returned. Falls back to
+	the default instance for non-schema uses (config, settings).
 	"""
 	if base is not None:
 		if hasattr(base, '_finalize'):

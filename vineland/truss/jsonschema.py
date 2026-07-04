@@ -6,8 +6,8 @@ Generate a JSON Schema from a finalized truss Base.
 
 The schema mirrors the YAML document structure: a root object with table-name
 keys, each containing an array of objects whose properties match the table's
-columns and relationships. LSP-yaml uses this schema for hover documentation
-and structural validation.
+columns and relationships. LSP-yaml uses this schema for hover documentation and
+structural validation.
 """
 
 import types
@@ -98,8 +98,8 @@ def _get_field_desc(markers, base_type, all_markers):
 def generate_json_schema(base, *, title=None):  # noqa: C901
 	"""
 	Generate a JSON Schema dict from a finalized truss Base. The schema
-	validates document structure by position in the tree, not by YAML tag.
-	Table definitions go in $defs, root properties come from _table_order.
+	validates document structure by position in the tree, not by YAML tag. Table
+	definitions go in $defs, root properties come from _table_order.
 	"""
 	# ensure finalization
 	if hasattr(base, '_finalize'):

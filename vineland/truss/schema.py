@@ -281,30 +281,30 @@ class Schema:
 
 	def raw_parser(self, func):
 		"""
-		Register a line parser that turns raw text into structured dicts.
-		The decorated function receives a single line string and returns
-		a dict with parsed fields, or None for lines that are not entries.
-		This is the foundation for the other hooks: diagnostic, hover,
-		and code action hooks all operate on the dicts this parser returns.
+		Register a line parser that turns raw text into structured dicts. The
+		decorated function receives a single line string and returns a dict with
+		parsed fields, or None for lines that are not entries. This is the
+		foundation for the other hooks: diagnostic, hover, and code action hooks
+		all operate on the dicts this parser returns.
 		"""
 		self._raw_parser = func
 		return func
 
 	def hover_hook(self, func):
 		"""
-		Register a hover handler for parsed entries. The decorated
-		function receives (parsed_dict, providers_dict) and returns a
-		markdown string to display, or None to skip.
+		Register a hover handler for parsed entries. The decorated function
+		receives (parsed_dict, providers_dict) and returns a markdown string to
+		display, or None to skip.
 		"""
 		self._hover_hook = func
 		return func
 
 	def diagnostic_hook(self, func):
 		"""
-		Register a per-line diagnostic hook. The decorated function
-		receives (parsed_dict, providers_dict) and returns a list of
-		dicts with 'message' and 'severity' keys. Severity values are
-		'error', 'warning', 'info', or 'hint'.
+		Register a per-line diagnostic hook. The decorated function receives
+		(parsed_dict, providers_dict) and returns a list of dicts with 'message'
+		and 'severity' keys. Severity values are 'error', 'warning', 'info', or
+		'hint'.
 		"""
 		self._diagnostic_hook = func
 		return func
@@ -312,20 +312,19 @@ class Schema:
 	def code_action_hook(self, func):
 		"""
 		Register a code action hook. The decorated function receives
-		(line_index, document_lines, providers_dict) and returns a list
-		of dicts with 'title' and 'edits' keys. Each edit has
-		'start_line', 'end_line', and 'text'.
+		(line_index, document_lines, providers_dict) and returns a list of dicts
+		with 'title' and 'edits' keys. Each edit has 'start_line', 'end_line',
+		and 'text'.
 		"""
 		self._code_action_hook = func
 		return func
 
 	def document_diagnostic_hook(self, func):
 		"""
-		Register a document-level diagnostic hook that sees all parsed
-		entries at once. The decorated function receives (all_parsed,
-		providers_dict) where all_parsed is a list of (line_index,
-		parsed_dict) tuples, and returns a list of dicts with 'message',
-		'severity', and 'line' keys.
+		Register a document-level diagnostic hook that sees all parsed entries
+		at once. The decorated function receives (all_parsed, providers_dict)
+		where all_parsed is a list of (line_index, parsed_dict) tuples, and
+		returns a list of dicts with 'message', 'severity', and 'line' keys.
 		"""
 		self._document_diagnostic_hook = func
 		return func
@@ -334,7 +333,7 @@ class Schema:
 		"""
 		Register a named data provider. The decorated function takes no
 		arguments and returns data that hooks can reference by name via
-		the providers_dict. Providers are loaded once at LSP startup.
+		providers_dict. Providers are loaded once at LSP startup.
 		"""
 		def decorator(func):
 			self._data_providers[name] = func
@@ -1062,7 +1061,6 @@ class TrussBase(metaclass=_TrussBaseMeta):
 	"""
 	Base class for the truss schema DSL.
 	Tables are registered by subclassing a TrussBase subclass.
-
 	Usage:
 		class Base(TrussBase):
 			pass
