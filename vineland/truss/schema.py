@@ -60,10 +60,8 @@ from vineland import datastore
 from vineland.truss.truss import get_yaml
 
 from vineland.truss.truss import truss_base
-from vineland.truss.validate import CatalogYAML
-from vineland.truss.validate import make_yaml_validator
-from vineland.truss.validate import collect_errors
 from vineland.truss.validate import format_errors
+from vineland.truss.validate import validate_document
 
 import logging
 logging.basicConfig()
@@ -1093,6 +1091,21 @@ def inspect_models(base):
 		except Exception as e:
 			print(f'{cls.__name__} (table={tname}): INSPECT FAILED: {e}')
 
+def _raise_validation_errors(errors):
+	"""
+	Raise a ValueError describing a list of ValidationError objects. In debug
+	mode, first log the formatted errors and re-raise the original construction
+	exception so that a full traceback is available.
+	"""
+	if os.environ.get('VINELAND_DEBUG'):
+		logger.error(format_errors(errors))
+		# re-raise the first original exception for a full traceback
+		for err in errors:
+			exc = getattr(err, 'exception', None)
+			if exc is not None and exc.get('exception') is not None:
+				raise exc['exception']
+	raise ValueError(format_errors(errors))
+
 def truss_load(filename,base,use_lock=False):
 	"""
 	Supervised loading of truss objects. Validates the loaded document against
@@ -1100,24 +1113,12 @@ def truss_load(filename,base,use_lock=False):
 	or invalid keys.
 	"""
 	opener = datastore if use_lock else open
-	y = get_yaml(base)
-	yaml_validator = make_yaml_validator(base)
 	with opener(filename) as fp:
 		text = fp.read()
-	data = y.load(text)
-	data_raw = yaml_validator.load(text)
-	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base,raw=data_raw)
+	catalog,errors = validate_document(text,base)
 	if errors:
-		if os.environ.get('VINELAND_DEBUG'):
-			logger.error(format_errors(errors))
-			# re-raise the first original exception for a full traceback
-			for err in errors:
-				exc = err.get('exception', {}).get('exception')
-				if exc is not None:
-					raise exc
-		raise ValueError(format_errors(errors))
-	return data
+		_raise_validation_errors(errors)
+	return catalog.alt
 
 def truss_loads(text,base):
 	"""
@@ -1125,19 +1126,7 @@ def truss_loads(text,base):
 	document against the schema and raises with a formatted error message when
 	there are missing or invalid keys.
 	"""
-	y = get_yaml(base)
-	yaml_validator = make_yaml_validator(base)
-	data = y.load(text)
-	data_raw = yaml_validator.load(text)
-	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base,raw=data_raw)
+	catalog,errors = validate_document(text,base)
 	if errors:
-		if os.environ.get('VINELAND_DEBUG'):
-			logger.error(format_errors(errors))
-			# re-raise the first original exception for a full traceback
-			for err in errors:
-				exc = err.get('exception', {}).get('exception')
-				if exc is not None:
-					raise exc
-		raise ValueError(format_errors(errors))
-	return data
+		_raise_validation_errors(errors)
+	return catalog.alt

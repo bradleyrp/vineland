@@ -21,8 +21,8 @@ from ruamel.yaml.comments import CommentedMap
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
-from vineland.truss.validate import CatalogYAML
-from vineland.truss.validate import collect_errors
+from vineland.truss.validate import validate_loaded
+from vineland.truss.validate import TagError
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
 from vineland.truss.settings import helix_languages_toml
@@ -107,8 +107,7 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	Runs the same validation pipeline as the LSP server and prints diagnostics
 	to the terminal.
 	"""
-	from vineland.truss.validate import CatalogYAML
-	from vineland.truss.validate import collect_errors
+	from vineland.truss.validate import validate_document
 	from vineland.truss.validate import format_errors
 	state = LSPState(target=target,debug_mode=debug_mode)
 	if state.base is None:
@@ -117,17 +116,14 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	filename = Path(filename).expanduser().resolve()
 	with open(filename) as fp:
 		text = fp.read()
-	# step 1: parse the raw YAML
+	doc = MockLSPServerDocument(filename)
+	# step 1: parse and validate the document against the schema
 	try:
-		data_raw = state.yaml_validator.load(text)
+		catalog,errors = validate_document(text,state.base,doc=doc)
 	except Exception as e:
 		print(f'failed to parse YAML: {e}')
 		return
-	data = state.yaml.load(text)
-	doc = MockLSPServerDocument(filename)
-	catalog = CatalogYAML(raw=data_raw,alt=data,doc=doc)
-	# step 2: schema validation (missing and extra keys)
-	errors = collect_errors(catalog,state.base,raw=catalog.raw)
+	# step 2: report schema errors (missing keys, invalid keys, bad tags)
 	if errors:
 		print(format_errors(errors))
 	# step 3: database validation (unique constraints, foreign keys)
@@ -930,18 +926,17 @@ class PullDiagnosticServer(LanguageServer):
 			logger.debug(data)
 			logger.debug('done loading YAML')
 
-		# build an index or special catalog of the document
-		catalog_y = CatalogYAML(raw=data_raw,alt=data,doc=document)
-
-		# STEP 1: check the schema by checking for missing or extra keys
-		#   uses the shared validation logic from validate.py
-		errs = collect_errors(catalog_y,self.state.base,raw=catalog_y.raw)
+		# STEP 1: build the catalog and collect schema errors using the shared
+		#   validation entry point, so the server, the command line validator,
+		#   and truss_load all check documents the same way
+		catalog_y,errs = validate_loaded(
+			self.state.base,data_raw,data,doc=document)
 		reported_ids = set()
 		for err in errs:
 			# report unrecognized tags, which have no corresponding model
 			#   class and therefore carry no missing or extra key information
-			if err.get('kind') == 'unrecognized_tag':
-				path = err['path']
+			if isinstance(err, TagError):
+				path = err.path
 				try:
 					node = (delve(catalog_y.raw,*path) if path
 						else catalog_y.raw)
@@ -953,9 +948,9 @@ class PullDiagnosticServer(LanguageServer):
 				diagnostics.append(
 					types.Diagnostic(
 						message=(
-							f'unrecognized tag "{err["tag"]}" has no '
+							f'unrecognized tag "{err.tag}" has no '
 							f'corresponding model class; available tags: '
-							f'{", ".join(err["known_tags"])}'),
+							f'{", ".join(err.known_tags)}'),
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
@@ -965,15 +960,15 @@ class PullDiagnosticServer(LanguageServer):
 								character=len(line_text.rstrip('\n'))))))
 				continue
 			# skip if we already reported this placeholder object
-			exc = err.get('exception')
+			exc = err.exception
 			if exc:
 				obj_id = id(exc.get('data'))
 				if obj_id in reported_ids:
 					continue
 				reported_ids.add(obj_id)
-			path = err['path']
-			keys_miss = err['missing']
-			keys_extra = err['extra']
+			path = err.path
+			keys_miss = err.missing
+			keys_extra = err.extra
 			logger.debug(dict(
 				keys_miss=keys_miss,
 				keys_extra=keys_extra,))
@@ -1017,7 +1012,7 @@ class PullDiagnosticServer(LanguageServer):
 			# skip cascade errors where the only problem is a nested
 			#   placeholder; the child's error already covers it
 			if not keys_miss and not keys_extra:
-				msg = str(err['exception']['exception'])
+				msg = str(err.exception['exception'])
 				if 'YAMLAlchemyPlaceHolder' in msg or \
 					'_sa_instance_state' in msg:
 					continue
