@@ -224,32 +224,38 @@ def _ensure_path_representer(base=None):
 	# note monkey patch requires ignore
 	yaml._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 
-def get_config_path(app_name):
+def get_config_path(app_name, *, local_root=None):
 	"""
-	Return ~/.config/{app_name}/settings.yaml, mkdir if needed.
+	Return the path to settings.yaml.
+	If local_root is given and .{app_name}/ exists there, use that
+	directory. Otherwise fall back to ~/.config/{app_name}/.
 	"""
+	if local_root is not None:
+		local_dn = Path(local_root) / f'.{app_name}'
+		if local_dn.is_dir():
+			return local_dn / 'settings.yaml'
 	config_dn = Path.home() / ".config" / app_name
 	config_fn = config_dn / "settings.yaml"
 	if not config_dn.is_dir():
 		config_dn.mkdir(parents=True, exist_ok=True)
 	return config_fn
 
-def load_settings(app_name, base):
+def load_settings(app_name, base, *, local_root=None):
 	"""
 	Read existing settings.yaml. Returns None if missing.
 	"""
-	config_fn = get_config_path(app_name)
+	config_fn = get_config_path(app_name, local_root=local_root)
 	if not config_fn.exists():
 		return None
 	yaml = get_yaml(base)
 	with open(config_fn) as fp:
 		return yaml.load(fp.read())
 
-def save_settings(app_name, base, instance):
+def save_settings(app_name, base, instance, *, local_root=None):
 	"""
 	Write a config model instance to settings.yaml.
 	"""
-	config_fn = get_config_path(app_name)
+	config_fn = get_config_path(app_name, local_root=local_root)
 	_ensure_path_representer(base)
 	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
@@ -282,7 +288,8 @@ def list_env(app_name, model):
 		result.append((env_name, field_name, value))
 	return result
 
-def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
+def resolve_settings(app_name, base, model, *,
+	defaults=None, cli=None, local_root=None):
 	"""
 	Resolve a config model from layered sources.
 	Precedence (from low to high): defaults, settings.yaml, env vars, cli args.
@@ -290,8 +297,7 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	Parameters
 	----------
 	app_name : str
-	    Determines config path (~/.config/{app_name}/settings.yaml) and env var
-	    prefix ({APP_NAME_UPPER}_{FIELD_UPPER}).
+	    Determines config path and env var prefix.
 	base : TrussBase subclass
 	    Ensures YAML tags are registered.
 	model : class
@@ -300,6 +306,8 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	    Hardcoded fallback values.
 	cli : dict, optional
 	    CLI arg values (None entries are skipped).
+	local_root : str or Path, optional
+	    If given and .{app_name}/ exists there, use that for settings.
 
 	Returns
 	-------
@@ -307,11 +315,11 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	"""
 	merged = dict(defaults or {})
 	# layer 2: settings.yaml
-	existing = load_settings(app_name, base)
+	existing = load_settings(app_name, base, local_root=local_root)
 	if existing is not None:
 		file_data = _instance_to_dict(existing)
 		if not file_data:
-			config_fn = get_config_path(app_name)
+			config_fn = get_config_path(app_name, local_root=local_root)
 			report = getattr(existing, '_exception_report', None)
 			if report:
 				raise RuntimeError(
