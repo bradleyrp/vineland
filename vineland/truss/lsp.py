@@ -29,6 +29,7 @@ from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
+from vineland.utils import delve
 from vineland import import_remote
 import traceback
 
@@ -126,7 +127,7 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	doc = MockLSPServerDocument(filename)
 	catalog = CatalogYAML(raw=data_raw,alt=data,doc=doc)
 	# step 2: schema validation (missing and extra keys)
-	errors = collect_errors(catalog,state.base)
+	errors = collect_errors(catalog,state.base,raw=catalog.raw)
 	if errors:
 		print(format_errors(errors))
 	# step 3: database validation (unique constraints, foreign keys)
@@ -934,9 +935,35 @@ class PullDiagnosticServer(LanguageServer):
 
 		# STEP 1: check the schema by checking for missing or extra keys
 		#   uses the shared validation logic from validate.py
-		errs = collect_errors(catalog_y,self.state.base)
+		errs = collect_errors(catalog_y,self.state.base,raw=catalog_y.raw)
 		reported_ids = set()
 		for err in errs:
+			# report unrecognized tags, which have no corresponding model
+			#   class and therefore carry no missing or extra key information
+			if err.get('kind') == 'unrecognized_tag':
+				path = err['path']
+				try:
+					node = (delve(catalog_y.raw,*path) if path
+						else catalog_y.raw)
+					line = node.lc.line
+				except (AttributeError, KeyError, IndexError, TypeError):
+					line = 0
+				line_text = (catalog_y.lines[line]
+					if line < len(catalog_y.lines) else '')
+				diagnostics.append(
+					types.Diagnostic(
+						message=(
+							f'unrecognized tag "{err["tag"]}" has no '
+							f'corresponding model class; available tags: '
+							f'{", ".join(err["known_tags"])}'),
+						severity=types.DiagnosticSeverity.Error,
+						range=types.Range(
+							start=types.Position(
+								line=line,character=0),
+							end=types.Position(
+								line=line,
+								character=len(line_text.rstrip('\n'))))))
+				continue
 			# skip if we already reported this placeholder object
 			exc = err.get('exception')
 			if exc:
