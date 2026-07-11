@@ -1418,6 +1418,7 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(os.path.join(path,'nvim-lsp.lua'),'w') as fp:
 		fp.write(nvim_init_lua.format(
 			vv_abs=vv_abs,schema_rel=schema_rel,
+			schema_rel_bare=schema_file,
 			custom_tags_lua=custom_tags_lua))
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)

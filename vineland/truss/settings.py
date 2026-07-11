@@ -117,13 +117,14 @@ vim.opt.signcolumn = "yes"
 # neovim minimal init for LSP without plugins
 # launches truss-lsp on yaml files via vim.lsp.start (neovim 0.11+)
 nvim_init_lua = """\
+local sandbox_dir = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h')
 vim.api.nvim_create_autocmd('FileType', {{
   pattern = 'yaml',
   callback = function()
     vim.lsp.start({{
       name = 'truss-lsp',
-      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '{schema_rel}' 2>/tmp/truss-lsp.log" }},
-      root_dir = vim.fn.getcwd(),
+      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '" .. sandbox_dir .. "/{schema_rel_bare}' 2>/tmp/truss-lsp.log" }},
+      root_dir = sandbox_dir,
     }})
   end,
 }})
