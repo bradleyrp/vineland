@@ -65,7 +65,9 @@ language-servers = ["yaml-language-server", "truss-lsp"]
 
 [language-server.truss-lsp]
 command = "{vv_abs}"
-args = ["truss", "lsp", "start", "-t", "{schema_rel}"]
+# yaml-language-server reports missing and invalid keys via the JSON Schema, so
+#   truss-lsp stands down on those to avoid duplicate diagnostics
+args = ["truss", "lsp", "start", "--no-schema-keys", "-t", "{schema_rel}"]
 
 [language-server.yaml-language-server.config.yaml]
 schemas = {{ "./.truss-schema.json" = "*.yaml" }}

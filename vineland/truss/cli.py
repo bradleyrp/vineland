@@ -60,7 +60,13 @@ def cli(ctx,debug):
 @click.option('--extra','-e','extras',type=str,multiple=True)
 @click.option('--file','-f','filename',type=str,default=None)
 @click.option('--debug','-D','debug_mode',is_flag=True,default=False)
-def start_cli(*,target_ask,extras,filename,debug_mode=False):
+@click.option('--schema-keys/--no-schema-keys','report_schema_keys',
+	default=True,
+	help='Report missing-key and invalid-key diagnostics. Disable with '
+		'--no-schema-keys when an LSP-yaml peer already reports them, for '
+		'example the Sublime setup, to avoid duplicate diagnostics.')
+def start_cli(*,target_ask,extras,filename,report_schema_keys,
+		debug_mode=False):
 	"""
 	Entrypoint for starting an LSP instance.
 	"""
@@ -68,6 +74,7 @@ def start_cli(*,target_ask,extras,filename,debug_mode=False):
 		target_ask=target_ask,
 		extras=extras,
 		filename=filename,
+		report_schema_keys=report_schema_keys,
 		debug_mode=debug_mode,)
 
 @cli.command('validate')

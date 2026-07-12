@@ -55,7 +55,14 @@ _SEVERITY_MAP = {
 debug_yaml_keys_annotation = False
 debug_database_dump = False
 dev_row_completions = False
-report_schema_keys = True
+# default for whether the server emits missing-key and invalid-key diagnostics.
+#   this is the per-server default, overridable via the constructor and the
+#   --no-schema-keys command line flag. when the editor also runs LSP-yaml
+#   against the generated JSON Schema, as in the Sublime setup, LSP-yaml reports
+#   these keys and the truss server should be told to stand down to avoid
+#   duplicate diagnostics. editors that run only the truss server, as in the
+#   neovim setup, must leave this on
+report_schema_keys_default = True
 
 ### GLOBALS
 
@@ -92,8 +99,10 @@ def get_truss_target(target):
 	else:
 		raise AssertionError(f'cannot understand target type: {target}')
 
-def lsp_start(*,target_ask,extras=(),filename=None,debug_mode=False):
-	make_server(debug_mode=debug_mode,target=target_ask,extras=extras)
+def lsp_start(*,target_ask,extras=(),filename=None,debug_mode=False,
+		report_schema_keys=report_schema_keys_default):
+	make_server(debug_mode=debug_mode,target=target_ask,extras=extras,
+		report_schema_keys=report_schema_keys)
 	if debug_mode:
 		logger.setLevel(logging.DEBUG)
 	if filename is None:
@@ -737,7 +746,9 @@ def make_server(target,extras=(),**kwargs):
 		"diagnostic-server", "v1",
 		target=target,
 		extras=extras,
-		debug_mode=kwargs.get('debug_mode',False),)
+		debug_mode=kwargs.get('debug_mode',False),
+		report_schema_keys=kwargs.get(
+			'report_schema_keys',report_schema_keys_default),)
 	global did_open
 	global did_change
 	global document_diagnostic
@@ -783,6 +794,11 @@ class PullDiagnosticServer(LanguageServer):
 	def __init__(self, *args, target=None, extras=(), **kwargs):
 		logger.debug('building PullDiagnosticServer')
 		self.debug_mode = kwargs.pop('debug_mode',False)
+		# whether this server reports missing-key and invalid-key diagnostics.
+		#   turn off when an LSP-yaml peer already reports them to avoid
+		#   duplicates
+		self.report_schema_keys = kwargs.pop(
+			'report_schema_keys',report_schema_keys_default)
 		super().__init__(*args, **kwargs)
 		self.diagnostics = {}
 		self.state = LSPState(target=target,debug_mode=self.debug_mode)
@@ -1005,7 +1021,7 @@ class PullDiagnosticServer(LanguageServer):
 			# report missing and invalid key errors only when
 			#   report_schema_keys is set; otherwise JSON Schema handles
 			#   these via LSP-yaml with better messages
-			if report_schema_keys and keys_miss:
+			if self.report_schema_keys and keys_miss:
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
@@ -1020,7 +1036,7 @@ class PullDiagnosticServer(LanguageServer):
 							end=types.Position(
 								line=kk,
 								character=ll))))
-			if report_schema_keys and keys_extra:
+			if self.report_schema_keys and keys_extra:
 				for k in sorted(keys_extra):
 					try:
 						kl,kc = catalog_y.get_item_key_pos(path,k)[:2]
@@ -1453,8 +1469,12 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	# use a relative path for the schema target so the directory is
 	#   relocatable without editing the sublime-project file
 	schema_rel = os.path.join('.',schema_file)
+	# LSP-yaml reports missing and invalid keys via the JSON Schema in this
+	#   project, so truss-lsp stands down on those to avoid duplicate
+	#   diagnostics. the manual-test command below keeps them since it runs
+	#   truss-lsp on its own
 	project['settings']['LSP']['custom-lsp']['command'] = [
-		vv_abs,"truss","lsp","start","-t",schema_rel]
+		vv_abs,"truss","lsp","start","--no-schema-keys","-t",schema_rel]
 	cmd = ' '.join([vv_abs, 'truss', 'lsp', 'start', '-t', schema_rel])
 	with open(project_fn_abs,'w') as fp:
 		fp.write(json.dumps(project,indent='\t'))
