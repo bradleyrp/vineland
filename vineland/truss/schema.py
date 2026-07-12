@@ -50,6 +50,7 @@ from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
 from sqlalchemy import String
 from sqlalchemy import Table
+from sqlalchemy import TypeDecorator
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
@@ -116,6 +117,46 @@ _TYPE_MAP = {
 	float: Float,
 	bool: Boolean,
 }
+
+class _CoercingDateTime(TypeDecorator):
+	"""
+	A DateTime column that coerces ISO-format strings into datetime objects on
+	the way to the database. YAML scalars are frequently loaded as strings, for
+	example when a timestamp is quoted, so coercing at the type boundary keeps
+	insertion working regardless of how the value was assigned. Coercion happens
+	for every path into the database and cannot be bypassed the way a per-class
+	validator can.
+	"""
+
+	impl = DateTime
+	cache_ok = True
+
+	def process_bind_param(self, value, dialect):
+		if isinstance(value, str):
+			try:
+				return dt.datetime.fromisoformat(value)
+			except ValueError:
+				# leave unparseable values untouched so the database raises a
+				#   clear error rather than this decorator swallowing it
+				return value
+		return value
+
+class _CoercingDate(TypeDecorator):
+	"""
+	A Date column that coerces ISO-format strings into date objects on the way
+	to the database. This mirrors _CoercingDateTime for plain dates.
+	"""
+
+	impl = Date
+	cache_ok = True
+
+	def process_bind_param(self, value, dialect):
+		if isinstance(value, str):
+			try:
+				return dt.date.fromisoformat(value)
+			except ValueError:
+				return value
+		return value
 
 def _snake_case(name: str) -> str:
 	"""
@@ -642,13 +683,13 @@ class Schema:
 					attrs['__annotations__'][col_name] = Mapped[str]
 				# determine SQLAlchemy type
 				elif base_type == dt.datetime:
-					col_args.append(DateTime(timezone=True))
+					col_args.append(_CoercingDateTime(timezone=True))
 					if nullable:
 						col_kwargs['default'] = dt.datetime.utcnow
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type == dt.date:
-					col_args.append(Date())
+					col_args.append(_CoercingDate())
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type in _TYPE_MAP:
@@ -738,35 +779,11 @@ class Schema:
 					attrs[f'validates_{col_name}'] = \
 						_make_json_validator(col_name)
 
-			# phase 6b: datetime validators
-			for col_name, (base_type, markers, has_default, default_val) \
-				in columns_to_add.items():
-				if base_type == dt.datetime:
-					# create validator function
-					def _make_validator(name):
-						@validates(name)
-						def _validator(self, key, value):
-							try:
-								return dt.datetime.strptime(
-									value, '%Y-%m-%d %H:%M:%S')
-							except Exception:
-								return value
-						_validator.__name__ = f'validates_{name}'
-						return _validator
-					attrs[f'validates_{col_name}'] = _make_validator(col_name)
-				elif base_type == dt.date:
-					def _make_date_validator(name):
-						@validates(name)
-						def _validator(self, key, value):
-							try:
-								return dt.datetime.strptime(
-									value, '%Y-%m-%d').date()
-							except Exception:
-								return value
-						_validator.__name__ = f'validates_{name}'
-						return _validator
-					attrs[f'validates_{col_name}'] = \
-						_make_date_validator(col_name)
+			# datetime and date coercion is handled by the _CoercingDateTime and
+			#   _CoercingDate column types, so no per-column validators are
+			#   needed here. those types coerce ISO-format strings at the
+			#   database boundary and, unlike a validator, apply to optional
+			#   fields and cannot be bypassed
 
 			# copy user-defined methods and class attributes from the blueprint
 			#   this preserves @validates decorators, custom methods, and
