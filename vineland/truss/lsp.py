@@ -29,7 +29,6 @@ from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
-from vineland.utils import delve
 from vineland import import_remote
 import traceback
 
@@ -1042,15 +1041,10 @@ class PullDiagnosticServer(LanguageServer):
 			# report unrecognized tags, which have no corresponding model
 			#   class and therefore carry no missing or extra key information
 			if isinstance(err, TagError):
-				path = err.path
-				try:
-					node = (delve(catalog_y.raw,*path) if path
-						else catalog_y.raw)
-					line = node.lc.line
-				except (AttributeError, KeyError, IndexError, TypeError):
-					line = 0
-				line_text = (catalog_y.lines[line]
-					if line < len(catalog_y.lines) else '')
+				# the tagged node was not constructed into an object, so its
+				#   position comes from the raw tree via the shared helper
+				#   rather than a separate inline lookup
+				ii,jj,kk,ll = catalog_y.get_item_pos(err.path)
 				diagnostics.append(
 					types.Diagnostic(
 						message=(
@@ -1060,10 +1054,9 @@ class PullDiagnosticServer(LanguageServer):
 						severity=types.DiagnosticSeverity.Error,
 						range=types.Range(
 							start=types.Position(
-								line=line,character=0),
+								line=ii,character=jj),
 							end=types.Position(
-								line=line,
-								character=len(line_text.rstrip('\n'))))))
+								line=kk,character=ll))))
 				continue
 			# skip if we already reported this placeholder object
 			exc = err.exception

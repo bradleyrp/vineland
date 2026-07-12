@@ -165,13 +165,20 @@ def test_unrecognized_tag_is_reported(server):
 	A misspelled tag must produce an error diagnostic naming the unrecognized
 	tag. Before the fix the server suppressed the resulting cascade error and
 	reported nothing.
+
+	The diagnostic must also point at the tag's own line even though that node
+	was never constructed into an object. This exercises the shared raw-tree
+	positioning: a line-0 fallback would mean the position was not located.
 	"""
 	diagnostics = _parse(server, _BAD_TAG_DOC)
-	errors = [d for d in diagnostics
-		if d.severity == types.DiagnosticSeverity.Error]
-	assert any('unrecognized tag' in d.message and '!eventt' in d.message
-		for d in errors), \
-		f'expected an unrecognized tag error, got {[d.message for d in errors]}'
+	tagged = [d for d in diagnostics
+		if d.severity == types.DiagnosticSeverity.Error
+		and 'unrecognized tag' in d.message and '!eventt' in d.message]
+	assert tagged, \
+		f'expected an unrecognized tag error, got {[d.message for d in diagnostics]}'
+	# !eventt is on line index 2 of _BAD_TAG_DOC
+	assert tagged[0].range.start.line == 2, \
+		f'tag error should point at the tag line, got {tagged[0].range.start.line}'
 
 def test_missing_required_key_is_reported(server):
 	"""

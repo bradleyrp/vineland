@@ -214,23 +214,40 @@ class CatalogYAML:
 				docpos[path] = item_raw.lc
 		self.annotate = dict(docpos=docpos)
 
+	def _raw_node_lc(self,path):
+		"""
+		Return the ruamel line and column info for the raw node at the given
+		path. Reading from the raw tree means a position can be found for any
+		node, whether or not it was constructed into an ORM object, so error
+		reporting does not depend on successful construction. Both an
+		unrecognized tag and a nested construction failure leave a raw node in
+		the tree with line and column info even though no object was built.
+		"""
+		node = delve(self.raw,*path) if path else self.raw
+		return node.lc
+
 	def get_item_pos(self,path):
 		"""
 		Identify a specific YAML object inside a YAML document so we can report
 		an error that pertains to the entire object.
 		"""
-		lc = self.annotate['docpos'][path]
+		try:
+			line = self._raw_node_lc(path).line
+		except (AttributeError, KeyError, IndexError, TypeError):
+			# fall back to the top of the document if the node cannot be
+			#   located, so error reporting never crashes on positioning
+			line = 0
+		end = len(self.lines[line]) if 0 <= line < len(self.lines) else 0
 		# return the first line for the item, rather than displaying the entire
 		#   item. we find this can be more concise
-		return lc.line, 0, lc.line, len(self.lines[lc.line])
+		return line, 0, line, end
 
 	def get_item_key_pos(self,path,key):
 		"""
 		Identify a specific key within a YAML object inside a YAML document so
 		we can report an error that pertains to that key.
 		"""
-		lc = self.annotate['docpos'][path]
-		return lc.data[key]
+		return self._raw_node_lc(path).data[key]
 
 def _find_unknown_tags(raw, known_tags, path=()):
 	"""
