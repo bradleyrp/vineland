@@ -23,12 +23,14 @@ from .datastore import DataStore as datastore
 from .truss import TrussBase
 from .truss import truss_base
 from .truss import make_truss_document
+from .truss import make_isolated_yaml
 from .truss import YAMLAlchemy
 from .truss import Unique
 from .truss import MaxLen
 from .truss.schema import Annotated
 from .truss.schema import truss_load
 from .truss.schema import truss_loads
+from .truss.schema import load_error
 from .truss.schema import inspect_models
 from .truss.schema import validates
 from .truss.truss import get_yaml as truss_yaml
@@ -41,6 +43,7 @@ from .truss.settings import get_load_context
 from .truss.settings import resolve_settings
 from .truss.settings import load_settings
 from .truss.settings import save_settings
+from .truss.settings import register_path_representer
 from .truss.settings import get_config_path
 from .truss.settings import list_env
 from .truss.config import read_config
@@ -66,12 +69,14 @@ __all__ = [
 	'TrussBase',
 	'truss_base',
 	'make_truss_document',
+	'make_isolated_yaml',
 	'YAMLAlchemy',
 	'Unique',
 	'MaxLen',
 	'Annotated',
 	'truss_load',
 	'truss_loads',
+	'load_error',
 	'inspect_models',
 	'validates',
 	'truss_yaml',
@@ -82,6 +87,7 @@ __all__ = [
 	'resolve_settings',
 	'load_settings',
 	'save_settings',
+	'register_path_representer',
 	'get_config_path',
 	'list_env',
 	'read_config',

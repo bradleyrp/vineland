@@ -1109,6 +1109,24 @@ def inspect_models(base):
 		except Exception as e:
 			print(f'{cls.__name__} (table={tname}): INSPECT FAILED: {e}')
 
+def load_error(obj):
+	"""
+	Return a human-readable reason when a truss object failed to construct from
+	YAML, otherwise None.
+
+	An object that loaded cleanly carries no error. One that failed is a
+	YAMLAlchemyPlaceHolder holding an _exception_report with the original
+	construction exception. Use this to report why a document or settings file
+	could not be loaded without reaching into that private attribute.
+	"""
+	report = getattr(obj, '_exception_report', None)
+	if not report:
+		return None
+	exc = report.get('exception')
+	if exc is not None:
+		return str(exc)
+	return 'failed to construct from YAML'
+
 def _raise_validation_errors(errors):
 	"""
 	Raise a ValueError describing a list of ValidationError objects. In debug

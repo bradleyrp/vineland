@@ -213,9 +213,13 @@ def get_load_context():
 
 logger = logging.getLogger(__name__)
 
-def _ensure_path_representer(base=None):
+def register_path_representer(base=None):
 	"""
-	Register a YAML representer for Path objects (once).
+	Register a YAML representer so pathlib.Path values dump as plain strings.
+
+	Schema YAML instances built by make_isolated_yaml already have this, so a
+	call is only needed for the shared default instance (base=None) or a YAML
+	instance built by other means. It is idempotent.
 	"""
 	yaml = get_yaml(base)
 	if getattr(yaml, '_path_representer_registered', False):
@@ -226,6 +230,9 @@ def _ensure_path_representer(base=None):
 	yaml.representer.add_multi_representer(PurePath, _represent_path)
 	# note monkey patch requires ignore
 	yaml._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
+
+# back-compat alias for the former private name
+_ensure_path_representer = register_path_representer
 
 def get_config_path(app_name, *, local_root=None):
 	"""
@@ -259,7 +266,7 @@ def save_settings(app_name, base, instance, *, local_root=None):
 	Write a config model instance to settings.yaml.
 	"""
 	config_fn = get_config_path(app_name, local_root=local_root)
-	_ensure_path_representer(base)
+	register_path_representer(base)
 	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
 		yaml.dump(instance, fp)

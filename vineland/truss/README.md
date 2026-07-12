@@ -101,6 +101,12 @@ yaml_plain = get_yaml()
 
 When `base` is provided, `get_yaml` returns the per-schema instance and raises `ValueError` if the base lacks a `_yaml` attribute (i.e. it was not created by `@truss_base` or `TrussBase`). When called without a base, it returns a default YAML instance suitable for plain YAML that does not use truss tags.
 
+To obtain a fresh instance that is not bound to any schema, use `make_isolated_yaml`. It returns a ruamel instance with private constructor and representer registries, so you can register custom tag constructors or representers on it without polluting other schemas or the shared default instance.
+
+Every schema YAML instance, and every instance from `make_isolated_yaml`, automatically dumps `pathlib.Path` values as plain strings, since schemas commonly hold filesystem paths in configuration. To add that behavior to a YAML instance built by other means, for example the shared default instance, call `register_path_representer(base)`; it is idempotent.
+
+When loading may fail, `load_error(obj)` returns a human-readable reason if a loaded object failed to construct, or `None` if it loaded cleanly. This reads the construction report without reaching into private attributes, which is useful for reporting why a document or settings file could not be loaded.
+
 ## Field types
 
 ### Scalar columns

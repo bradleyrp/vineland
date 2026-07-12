@@ -4,6 +4,7 @@
 import os
 import typing
 import weakref
+from pathlib import PurePath
 from typing import Any
 from typing import Dict
 from typing import Iterator
@@ -46,13 +47,16 @@ from ruamel.yaml.error import ReusedAnchorWarning
 warnings.filterwarnings('ignore', category=ReusedAnchorWarning)
 _default_yaml = YAML()
 
-def _make_isolated_yaml():
+def make_isolated_yaml():
 	"""
 	Create a YAML instance with isolated constructor and representer registries.
+
 	ruamel.yaml shares these as class-level dicts, so we create unique
-	subclasses to prevent cross-schema leakage. the subclasses must be set
+	subclasses to prevent cross-schema leakage. The subclasses must be set
 	before the constructor and representer properties are first accessed, since
-	they are lazily created.
+	they are lazily created. This is the supported way to obtain a fresh ruamel
+	instance for registering custom tag constructors or representers without
+	polluting other schemas or the shared default instance.
 	"""
 	y = YAML()
 	# subclass the Constructor and Representer so add_constructor and
@@ -67,7 +71,19 @@ def _make_isolated_yaml():
 	y.Representer = type('IsolatedRepr', (OrigRepr,), {
 		'yaml_representers': OrigRepr.yaml_representers.copy(),
 		'yaml_multi_representers': OrigRepr.yaml_multi_representers.copy()})
+	# register a representer so pathlib.Path values dump as plain strings.
+	#   schemas commonly hold filesystem paths in config, and without this a
+	#   dump of a Path field raises a ruamel RepresenterError
+	def _represent_path(representer, data):
+		return representer.represent_scalar(
+			'tag:yaml.org,2002:str', str(data))
+	y.representer.add_multi_representer(PurePath, _represent_path)
+	# note monkey patch requires ignore
+	y._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 	return y
+
+# back-compat alias for the former private name
+_make_isolated_yaml = make_isolated_yaml
 
 def get_yaml(base=None):
 	"""
@@ -577,7 +593,7 @@ def truss_base(cls, yaml=None):
 	attrs_keys = ('_table_order',)
 	# use the provided YAML instance or create a new per-schema instance so
 	#   multiple schemas can register independent tags
-	y = yaml if yaml is not None else _make_isolated_yaml()
+	y = yaml if yaml is not None else make_isolated_yaml()
 	def rep_list(self, data):
 		return self.represent_sequence(u'tag:yaml.org,2002:seq',data)
 	y.representer.add_representer(InstrumentedList, rep_list)
