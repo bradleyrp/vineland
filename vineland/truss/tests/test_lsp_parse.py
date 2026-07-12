@@ -1,0 +1,138 @@
+#!/usr/bin/env python
+# vim: noet:ts=4:sts=4:sw=4
+
+# pylint: disable=duplicate-code
+
+"""
+End-to-end tests for the language server parse boundary.
+
+These drive PullDiagnosticServer.parse, the same entry point the editor calls,
+so they exercise the full pipeline: YAML load, catalog, schema validation, and
+the database insertion step. Unit tests over collect_errors alone cannot catch
+regressions in the insertion path or in how diagnostics are surfaced, which is
+where the datetime coercion bug and the unrecognized tag bug both lived.
+
+This module registers a truss schema, which conflicts with the other schema
+tests in the same process, so it is excluded from direct collection in conftest
+and run in a subprocess by test_parse_lsp.py. Run it standalone with
+python -m vineland.truss.tests.test_lsp_parse.
+"""
+
+import logging
+import textwrap
+import tempfile
+from pathlib import Path
+
+from vineland.truss.lsp import PullDiagnosticServer
+from vineland.truss.lsp import types
+from pygls.workspace import TextDocument
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+# a schema with a datetime field, written to a file so the server imports it the
+#   same way it imports a real project schema
+_SCHEMA_SOURCE = textwrap.dedent("""\
+	import datetime as dt
+	from typing import Annotated
+	from vineland.truss.schema import TrussBase, Unique, MaxLen
+
+	class Base(TrussBase):
+		_table_order = ['event']
+
+	class Event(Base):
+		_natural_key = 'message'
+		message: Annotated[str, Unique, MaxLen(200)]
+		created_at: dt.datetime | None = None
+""")
+
+_VALID_DOC = textwrap.dedent("""\
+	!document
+	event:
+	- !event
+	  message: server started
+	  created_at: '2025-10-30 10:48:56'
+""")
+
+_BAD_TAG_DOC = textwrap.dedent("""\
+	!document
+	event:
+	- !eventt
+	  message: server started
+	  created_at: '2025-10-30 10:48:56'
+""")
+
+_MISSING_KEY_DOC = textwrap.dedent("""\
+	!document
+	event:
+	- !event
+	  created_at: '2025-10-30 10:48:56'
+""")
+
+def _make_server(schema_dir):
+	"""
+	Build a language server whose schema has a datetime column.
+	"""
+	schema_path = Path(schema_dir) / 'schema.py'
+	schema_path.write_text(_SCHEMA_SOURCE)
+	server = PullDiagnosticServer('test-parse', 'v1', target=str(schema_path))
+	assert server.state.base is not None, 'schema failed to load'
+	return server
+
+def _parse(server, source):
+	"""
+	Run the server parse step over a source string and return diagnostics.
+	"""
+	doc = TextDocument(uri='file:///doc.yaml', source=source)
+	return server.parse(doc) or []
+
+def test_valid_datetime_document_has_no_diagnostics(server):
+	"""
+	A document with a quoted datetime string must validate cleanly. This guards
+	the datetime coercion: before the fix the insertion step raised because the
+	string was never coerced to a datetime, which surfaced as a diagnostic.
+	"""
+	diagnostics = _parse(server, _VALID_DOC)
+	assert not diagnostics, \
+		f'expected no diagnostics, got {[d.message for d in diagnostics]}'
+
+def test_unrecognized_tag_is_reported(server):
+	"""
+	A misspelled tag must produce an error diagnostic naming the unrecognized
+	tag. Before the fix the server suppressed the resulting cascade error and
+	reported nothing.
+	"""
+	diagnostics = _parse(server, _BAD_TAG_DOC)
+	errors = [d for d in diagnostics
+		if d.severity == types.DiagnosticSeverity.Error]
+	assert any('unrecognized tag' in d.message and '!eventt' in d.message
+		for d in errors), \
+		f'expected an unrecognized tag error, got {[d.message for d in errors]}'
+
+def test_missing_required_key_is_reported(server):
+	"""
+	A recognized tag missing a required key must still be reported, confirming
+	the schema validation path continues to run alongside tag checking.
+	"""
+	diagnostics = _parse(server, _MISSING_KEY_DOC)
+	assert any('message' in d.message for d in diagnostics), \
+		f'expected a missing key error, got {[d.message for d in diagnostics]}'
+
+def _run_all():
+	"""
+	Run every test in this module against a single server instance.
+	"""
+	tests = [
+		test_valid_datetime_document_has_no_diagnostics,
+		test_unrecognized_tag_is_reported,
+		test_missing_required_key_is_reported,]
+	with tempfile.TemporaryDirectory() as schema_dir:
+		server = _make_server(schema_dir)
+		for fn in tests:
+			logger.info(f'running {fn.__name__}...')
+			fn(server)
+			logger.info(f'  PASS: {fn.__name__}')
+	logger.info('--- All tests passed ---')
+
+if __name__ == '__main__':
+	_run_all()
