@@ -452,10 +452,15 @@ class LSPState:
 		that have both a raw_parser and the named hook.
 		"""
 		first_line = document.lines[0] if document.lines else ''
+		# match tags as whole whitespace-delimited tokens rather than as
+		#   substrings, otherwise a schema tag that is a prefix of another
+		#   tag activates on the wrong document (e.g. !food matches the
+		#   !foodlog header and runs the nutrition hooks on the food log)
+		first_tokens = set(first_line.split())
 		return [s for s in self.all_schemas
 			if s._raw_parser
 			and getattr(s, hook_attr, None)
-			and any(t.split()[0] in first_line
+			and any(t.split()[0] in first_tokens
 				for t in s.yaml_custom_tags)]
 
 	def _load_data_providers(self):
@@ -931,11 +936,21 @@ class PullDiagnosticServer(LanguageServer):
 		#   and truss_load all check documents the same way
 		catalog_y,errs = validate_loaded(
 			self.state.base,data_raw,data,doc=document)
+		# the shared tag validator only sees the primary base, so tags
+		#   contributed by extra schemas loaded alongside it are unknown to
+		#   it. collect those extra tags here so a document tagged by an
+		#   extra schema does not report a spurious unrecognized-tag error
+		extra_known_tags = {f'!{name}' for name in self.state.index}
+		for extra_schema in self.state.all_schemas:
+			for tag in extra_schema.yaml_custom_tags:
+				extra_known_tags.add(tag.split()[0])
 		reported_ids = set()
 		for err in errs:
 			# report unrecognized tags, which have no corresponding model
 			#   class and therefore carry no missing or extra key information
 			if isinstance(err, TagError):
+				if err.tag in extra_known_tags:
+					continue
 				path = err.path
 				try:
 					node = (delve(catalog_y.raw,*path) if path
