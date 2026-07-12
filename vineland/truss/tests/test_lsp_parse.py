@@ -44,6 +44,12 @@ _SCHEMA_SOURCE = textwrap.dedent("""\
 		_natural_key = 'message'
 		message: Annotated[str, Unique, MaxLen(200)]
 		created_at: dt.datetime | None = None
+		note: list["Note"]
+
+	class Note(Base):
+		_natural_key = 'text'
+		text: Annotated[str, MaxLen(200)]
+		event: "Event"
 """)
 
 # an extra schema loaded alongside the primary, as the language server does with
@@ -98,6 +104,19 @@ _UNKNOWN_TAG_DOC = textwrap.dedent("""\
 	eventlog:
 	- !nosuchtag
 	  name: boot
+""")
+
+# a nested note is missing its required text, so the note fails to construct and
+#   its parent event and the document fail as cascades referencing the resulting
+#   placeholder
+_CASCADE_DOC = textwrap.dedent("""\
+	!document
+	event:
+	- !event
+	  message: launch
+	  note:
+	  - !note
+	    event: launch
 """)
 
 def _make_server(schema_dir):
@@ -182,6 +201,23 @@ def test_unknown_tag_still_flagged_with_extras(server):
 	assert any('!nosuchtag' in m for m in _tag_errors(diagnostics)), \
 		f'expected !nosuchtag to be flagged, got {_tag_errors(diagnostics)}'
 
+def test_child_failure_reports_only_leaf(server):
+	"""
+	When a nested child fails to construct, only the child's own error is
+	reported, not the cascade failures on its ancestors. This guards the
+	type-based cascade suppression: the ancestor errors are recognized by the
+	un-constructed child in their data rather than by matching SQLAlchemy or
+	ruamel exception text, so the check must not leak a raw internal message
+	such as one mentioning _sa_instance_state.
+	"""
+	diagnostics = _parse(server, _CASCADE_DOC)
+	messages = [d.message for d in diagnostics]
+	assert any('missing key: text' in m for m in messages), \
+		f'expected the leaf note error, got {messages}'
+	leaked = [m for m in messages
+		if '_sa_instance_state' in m or 'has no attribute' in m]
+	assert not leaked, f'cascade error leaked to the editor: {leaked}'
+
 def _run_all():
 	"""
 	Run every test in this module against a single server instance.
@@ -191,7 +227,8 @@ def _run_all():
 		test_unrecognized_tag_is_reported,
 		test_missing_required_key_is_reported,
 		test_extra_schema_tag_not_flagged,
-		test_unknown_tag_still_flagged_with_extras,]
+		test_unknown_tag_still_flagged_with_extras,
+		test_child_failure_reports_only_leaf,]
 	with tempfile.TemporaryDirectory() as schema_dir:
 		server = _make_server(schema_dir)
 		for fn in tests:

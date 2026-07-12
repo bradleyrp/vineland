@@ -79,6 +79,23 @@ class SchemaError(ValidationError):
 	exception: dict
 	data: object = None
 
+	@property
+	def is_cascade(self):
+		"""
+		Return True when this object failed to construct only because one of
+		its children was not built into an ORM instance, either a placeholder
+		left by a failed child or a raw un-constructed mapping. Such a child
+		reports its own error, so the ancestor cascade should not be reported
+		on top of it.
+
+		This is detected from the shape of the construction data rather than the
+		text of the exception, so it does not break when SQLAlchemy or ruamel
+		change their error wording. A constructed child is a YAMLAlchemy
+		instance; an un-constructed one is still a dict, since both the ruamel
+		CommentedMap and YAMLAlchemyPlaceHolder subclass dict.
+		"""
+		return _has_unconstructed_child(self.data)
+
 	def render(self):
 		lines = [f'  !{self.tablename} (path: {self.path_str}):']
 		if self.missing:
@@ -272,6 +289,26 @@ def collect_tag_errors(raw, known_tags):
 			tag=tag_str,
 			known_tags=sorted(known_tags),))
 	return errors
+
+def _has_unconstructed_child(data):
+	"""
+	Return True if the data passed to a failed constructor contains a child that
+	was not built into an ORM instance. A constructed child is a YAMLAlchemy
+	instance; an un-constructed one is still a dict, since both the ruamel
+	CommentedMap left by an untagged mapping and the YAMLAlchemyPlaceHolder left
+	by a failed child subclass dict. Sequences are searched so that a
+	relationship holding a list of children is covered. Scalar column values are
+	neither dicts nor YAMLAlchemy instances and are ignored.
+	"""
+	def scan(value):
+		if isinstance(value, YAMLAlchemy):
+			return False
+		if isinstance(value, dict):
+			return True
+		if isinstance(value, (list, tuple)):
+			return any(scan(item) for item in value)
+		return False
+	return any(scan(value) for value in (data or {}).values())
 
 def _find_nested_placeholders(item, path, visited=None):
 	"""

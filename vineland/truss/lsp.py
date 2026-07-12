@@ -1039,13 +1039,14 @@ class PullDiagnosticServer(LanguageServer):
 								end=types.Position(
 									line=kl,
 									character=len(line_text.rstrip('\n'))))))
-			# skip cascade errors where the only problem is a nested
-			#   placeholder; the child's error already covers it
+			# skip cascade errors where the only problem is an un-constructed
+			#   child; that child reports its own error. this is detected from
+			#   the construction data rather than the exception text so it does
+			#   not break when SQLAlchemy or ruamel change their error wording
 			if not keys_miss and not keys_extra:
-				msg = str(err.exception['exception'])
-				if 'YAMLAlchemyPlaceHolder' in msg or \
-					'_sa_instance_state' in msg:
+				if err.is_cascade:
 					continue
+				msg = str(err.exception['exception'])
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
