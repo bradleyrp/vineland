@@ -477,6 +477,55 @@ class LSPState:
 				tags.add(tag.split()[0])
 		return tags
 
+	def schema_artifact_drift(self):
+		"""
+		Return a warning message when the generated .truss-schema.json next to
+		the schema file is out of date with the live schema, otherwise None.
+
+		The JSON Schema that LSP-yaml validates against is a static snapshot
+		generated from the schema, so editing the schema without regenerating it
+		leaves the editor validating against stale tags and keys with no other
+		signal. The live schema loaded by this server is the source of truth, so
+		comparing it against the on-disk artifact detects that drift. The result
+		is cached by the artifact's modification time so repeated parses do not
+		regenerate the schema, and so the warning clears once the artifact is
+		regenerated. Import-string targets and sandboxes without the artifact
+		are skipped.
+		"""
+		target = self.target
+		if not (isinstance(target, str) and target.endswith('.py')):
+			return None
+		schema_dir = os.path.dirname(
+			os.path.abspath(os.path.expanduser(target)))
+		artifact = os.path.join(schema_dir, '.truss-schema.json')
+		try:
+			mtime = os.path.getmtime(artifact)
+		except OSError:
+			return None
+		cache = getattr(self, '_artifact_drift_cache', None)
+		if cache is not None and cache[0] == mtime:
+			return cache[1]
+		message = None
+		try:
+			with open(artifact) as fp:
+				on_disk = json.load(fp)
+			from vineland.truss.jsonschema import generate_json_schema
+			current = generate_json_schema(
+				self.base, title=on_disk.get('title'))
+			if current != on_disk:
+				message = (
+					'.truss-schema.json is out of date with the schema; '
+					'regenerate the editor configuration with '
+					'"vv truss lsp sandbox" so tag and key validation stay '
+					'in sync')
+		except Exception:
+			# a drift check must never crash the server, so fall back to no
+			#   warning if the artifact cannot be read or the schema cannot be
+			#   regenerated for comparison
+			message = None
+		self._artifact_drift_cache = (mtime, message)
+		return message
+
 	def _hooked_schemas(self, document, hook_attr):
 		"""
 		Return schemas whose tag appears in the first line of the document and
@@ -859,6 +908,17 @@ class PullDiagnosticServer(LanguageServer):
 				data_raw=self.data_raw,
 				debug_mode=self.debug_mode)
 		diagnostics = self._run_diagnostic_hook(document, diagnostics)
+		# warn once, at the top of the file, when the generated JSON Schema no
+		#   longer matches the live schema, since a stale artifact silently
+		#   validates against out-of-date tags and keys
+		drift = self.state.schema_artifact_drift()
+		if drift:
+			diagnostics = [types.Diagnostic(
+				message=drift,
+				severity=types.DiagnosticSeverity.Warning,
+				range=types.Range(
+					start=types.Position(line=0, character=0),
+					end=types.Position(line=0, character=0)))] + diagnostics
 		if previous != diagnostics:
 			self.diagnostics[document.uri] = (document.version, diagnostics)
 		return diagnostics

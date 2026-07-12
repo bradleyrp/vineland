@@ -312,6 +312,8 @@ vv truss lsp demo -p ~/worker/my-demo
 
 All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`.
 
+The sandbox includes a generated `.truss-schema.json`, a JSON Schema that LSP-yaml and yaml-language-server use for tag and key validation in Sublime Text and Helix. It is a static snapshot of the schema, so editing the schema without regenerating it leaves those editors validating against stale tags and keys. Since the truss LSP server reads the schema live, it compares the live schema against the sibling `.truss-schema.json` and warns at the top of the document when they drift, so a stale artifact does not fail silently. Regenerate with `vv truss lsp sandbox -p <path>` to clear the warning. To keep the truss server and the JSON Schema from reporting the same key errors twice, the generated Sublime and Helix configurations run the truss server with `--no-schema-keys`, which leaves missing-key and invalid-key reporting to LSP-yaml.
+
 The LSP server validates the YAML document against the schema and provides diagnostics for missing keys, invalid keys, and database constraint violations.
 
 You can also validate a YAML file from the command line without starting the LSP:

@@ -18,6 +18,8 @@ and run in a subprocess by test_parse_lsp.py. Run it standalone with
 python -m vineland.truss.tests.test_lsp_parse.
 """
 
+import os
+import json
 import logging
 import textwrap
 import tempfile
@@ -25,6 +27,7 @@ from pathlib import Path
 
 from vineland.truss.lsp import PullDiagnosticServer
 from vineland.truss.lsp import types
+from vineland.truss.jsonschema import generate_json_schema
 from pygls.workspace import TextDocument
 
 logger = logging.getLogger(__name__)
@@ -218,6 +221,55 @@ def test_child_failure_reports_only_leaf(server):
 		if '_sa_instance_state' in m or 'has no attribute' in m]
 	assert not leaked, f'cascade error leaked to the editor: {leaked}'
 
+def _write_artifact(server, obj, mtime_bump):
+	"""
+	Write the given object as the sibling .truss-schema.json and force its
+	modification time forward so the drift cache, which is keyed by mtime,
+	recomputes.
+	"""
+	schema_dir = os.path.dirname(server.state.target)
+	artifact = os.path.join(schema_dir, '.truss-schema.json')
+	with open(artifact, 'w') as fp:
+		json.dump(obj, fp, indent='\t')
+	stat = os.stat(artifact)
+	os.utime(artifact, (stat.st_atime, stat.st_mtime + mtime_bump))
+	return artifact
+
+def test_stale_json_schema_artifact_is_flagged(server):
+	"""
+	When the generated .truss-schema.json no longer matches the live schema,
+	the server must surface a drift warning, both from the state method and as
+	a diagnostic at the top of the document. A matching artifact must not warn,
+	and regenerating must clear the warning.
+	"""
+	fresh = generate_json_schema(server.state.base, title='sandbox')
+	artifact = _write_artifact(server, fresh, 100)
+	try:
+		assert server.state.schema_artifact_drift() is None, \
+			'a matching artifact must not report drift'
+		# a valid document under a matching artifact carries no drift warning
+		clean = _parse(server, _VALID_DOC)
+		assert not any('out of date' in d.message for d in clean), \
+			'matching artifact should not warn on a parsed document'
+		# make the artifact stale relative to the live schema
+		stale = json.loads(json.dumps(fresh))
+		stale['_stale_marker'] = True
+		_write_artifact(server, stale, 200)
+		assert server.state.schema_artifact_drift(), \
+			'a stale artifact must report drift'
+		warned = _parse(server, _VALID_DOC)
+		drift = [d for d in warned if 'out of date' in d.message]
+		assert len(drift) == 1 and \
+			drift[0].severity == types.DiagnosticSeverity.Warning, \
+			f'expected one drift warning, got {[d.message for d in warned]}'
+		# regenerating the artifact clears the warning
+		_write_artifact(server, fresh, 300)
+		assert server.state.schema_artifact_drift() is None, \
+			'regenerating the artifact must clear the drift warning'
+	finally:
+		if os.path.exists(artifact):
+			os.remove(artifact)
+
 def _run_all():
 	"""
 	Run every test in this module against a single server instance.
@@ -228,7 +280,8 @@ def _run_all():
 		test_missing_required_key_is_reported,
 		test_extra_schema_tag_not_flagged,
 		test_unknown_tag_still_flagged_with_extras,
-		test_child_failure_reports_only_leaf,]
+		test_child_failure_reports_only_leaf,
+		test_stale_json_schema_artifact_is_flagged,]
 	with tempfile.TemporaryDirectory() as schema_dir:
 		server = _make_server(schema_dir)
 		for fn in tests:
