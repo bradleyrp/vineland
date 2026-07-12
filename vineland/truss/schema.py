@@ -63,6 +63,7 @@ from vineland.truss.truss import get_yaml
 from vineland.truss.truss import truss_base
 from vineland.truss.validate import format_errors
 from vineland.truss.validate import validate_document
+from vineland.truss.validate import known_tags_for
 
 import logging
 logging.basicConfig()
@@ -1132,7 +1133,8 @@ def truss_load(filename,base,use_lock=False):
 	opener = datastore if use_lock else open
 	with opener(filename) as fp:
 		text = fp.read()
-	catalog,errors = validate_document(text,base)
+	catalog,errors = validate_document(
+		text,base,known_tags=known_tags_for(base))
 	if errors:
 		_raise_validation_errors(errors)
 	return catalog.alt
@@ -1143,7 +1145,8 @@ def truss_loads(text,base):
 	document against the schema and raises with a formatted error message when
 	there are missing or invalid keys.
 	"""
-	catalog,errors = validate_document(text,base)
+	catalog,errors = validate_document(
+		text,base,known_tags=known_tags_for(base))
 	if errors:
 		_raise_validation_errors(errors)
 	return catalog.alt

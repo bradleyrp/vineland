@@ -140,7 +140,9 @@ Relationships are expressed by referencing other class names:
 
 ## Custom validators
 
-Methods defined on blueprint classes are preserved on the generated SQLAlchemy model. This includes `@validates` decorators and any other custom methods. The DSL auto-generates validators for `datetime` and `date` fields, but user-defined validators override them.
+Methods defined on blueprint classes are preserved on the generated SQLAlchemy model. This includes `@validates` decorators and any other custom methods.
+
+`datetime` and `date` fields are handled by coercing column types (`_CoercingDateTime` and `_CoercingDate`) rather than generated validators. These parse ISO-format strings into datetime and date objects at the database boundary, so a value loaded from YAML as a string, for example a quoted timestamp, is coerced regardless of how it was assigned. Because the coercion lives on the column type it applies to optional fields as well and cannot be bypassed by a code path that sets the attribute directly.
 
 ``` python
 from sqlalchemy.orm import validates
@@ -171,6 +173,10 @@ class Base(TrussBase):
 Each table class registers a YAML tag matching its snake_case table name. The tag is used during YAML serialization and deserialization to map nodes to SQLAlchemy model instances. FOr example, `class MediaFile` becomes a `!media_file` YAML tag.
 
 YAML field names correspond to the relationship field names declared in the schema class. For example, `comment:` in YAML maps to the `comment` field on `Article`.
+
+### Tag validation across multiple schemas
+
+The language server can load a primary schema plus additional schemas passed as extra targets (`-e`), and a data file is often tagged by one of those extra schemas rather than the primary. Unrecognized-tag validation therefore checks a document against the union of every loaded schema's tags, not just the primary base's tags. The `known_tags_for` helper builds the tag set for a single base, and `LSPState.known_tags` builds the union across all loaded schemas. The validator entry points require this tag set as an explicit argument so that a multi-schema caller cannot accidentally validate against only the primary schema. Note that missing-key, invalid-key, and database validation remain scoped to the owning base, since only that base can construct the tagged objects.
 
 ## Preprocessing
 

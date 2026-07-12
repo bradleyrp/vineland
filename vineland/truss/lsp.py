@@ -117,9 +117,12 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	with open(filename) as fp:
 		text = fp.read()
 	doc = MockLSPServerDocument(filename)
-	# step 1: parse and validate the document against the schema
+	# step 1: parse and validate the document against the schema. the tag
+	#   universe spans the primary and any extra targets so a document tagged by
+	#   an extra schema is not reported as an unrecognized tag
 	try:
-		catalog,errors = validate_document(text,state.base,doc=doc)
+		catalog,errors = validate_document(
+			text,state.base,doc=doc,known_tags=state.known_tags)
 	except Exception as e:
 		print(f'failed to parse YAML: {e}')
 		return
@@ -445,6 +448,25 @@ class LSPState:
 			schemas.append(primary)
 		schemas.extend(self.extra_schemas)
 		return schemas
+
+	@property
+	def known_tags(self):
+		"""
+		Return the union of YAML tags recognized across every loaded schema.
+
+		The language server may load a primary schema plus extra targets, and a
+		document is often tagged by one of those extra schemas. Tag validation
+		must therefore span all of them, not just the primary base, otherwise a
+		document tagged by an extra schema reports a spurious unrecognized-tag
+		error. self.index already holds one entry per table across the primary
+		and every extra target, including the document wrapper, so it supplies
+		the table tags. Custom tags come from each schema directly.
+		"""
+		tags = {f'!{name}' for name in self.index}
+		for schema in self.all_schemas:
+			for tag in schema.yaml_custom_tags:
+				tags.add(tag.split()[0])
+		return tags
 
 	def _hooked_schemas(self, document, hook_attr):
 		"""
@@ -933,24 +955,17 @@ class PullDiagnosticServer(LanguageServer):
 
 		# STEP 1: build the catalog and collect schema errors using the shared
 		#   validation entry point, so the server, the command line validator,
-		#   and truss_load all check documents the same way
+		#   and truss_load all check documents the same way. the tag universe is
+		#   the union across the primary and every extra target, so a document
+		#   tagged by an extra schema is not reported as an unrecognized tag
 		catalog_y,errs = validate_loaded(
-			self.state.base,data_raw,data,doc=document)
-		# the shared tag validator only sees the primary base, so tags
-		#   contributed by extra schemas loaded alongside it are unknown to
-		#   it. collect those extra tags here so a document tagged by an
-		#   extra schema does not report a spurious unrecognized-tag error
-		extra_known_tags = {f'!{name}' for name in self.state.index}
-		for extra_schema in self.state.all_schemas:
-			for tag in extra_schema.yaml_custom_tags:
-				extra_known_tags.add(tag.split()[0])
+			self.state.base,data_raw,data,doc=document,
+			known_tags=self.state.known_tags)
 		reported_ids = set()
 		for err in errs:
 			# report unrecognized tags, which have no corresponding model
 			#   class and therefore carry no missing or extra key information
 			if isinstance(err, TagError):
-				if err.tag in extra_known_tags:
-					continue
 				path = err.path
 				try:
 					node = (delve(catalog_y.raw,*path) if path

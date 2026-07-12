@@ -30,8 +30,8 @@ from pygls.workspace import TextDocument
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# a schema with a datetime field, written to a file so the server imports it the
-#   same way it imports a real project schema
+# a primary schema with a datetime field, written to a file so the server
+#   imports it the same way it imports a real project schema
 _SCHEMA_SOURCE = textwrap.dedent("""\
 	import datetime as dt
 	from typing import Annotated
@@ -44,6 +44,21 @@ _SCHEMA_SOURCE = textwrap.dedent("""\
 		_natural_key = 'message'
 		message: Annotated[str, Unique, MaxLen(200)]
 		created_at: dt.datetime | None = None
+""")
+
+# an extra schema loaded alongside the primary, as the language server does with
+#   -e targets. its tag !eventlog is deliberately a superset of the primary tag
+#   !event so the test also covers substring-vs-exact tag matching
+_EXTRA_SCHEMA_SOURCE = textwrap.dedent("""\
+	from typing import Annotated
+	from vineland.truss.schema import TrussBase, Unique, MaxLen
+
+	class Base(TrussBase):
+		_table_order = ['eventlog']
+
+	class Eventlog(Base):
+		_natural_key = 'name'
+		name: Annotated[str, Unique, MaxLen(200)]
 """)
 
 _VALID_DOC = textwrap.dedent("""\
@@ -69,15 +84,42 @@ _MISSING_KEY_DOC = textwrap.dedent("""\
 	  created_at: '2025-10-30 10:48:56'
 """)
 
+# a document tagged by the extra schema, mirroring how a real project opens a
+#   data file whose root tag belongs to a -e target rather than the primary
+_EXTRA_TAG_DOC = textwrap.dedent("""\
+	!document
+	eventlog:
+	- !eventlog
+	  name: boot
+""")
+
+_UNKNOWN_TAG_DOC = textwrap.dedent("""\
+	!document
+	eventlog:
+	- !nosuchtag
+	  name: boot
+""")
+
 def _make_server(schema_dir):
 	"""
-	Build a language server whose schema has a datetime column.
+	Build a language server with a primary datetime schema plus an extra schema,
+	matching the multi-target setup the editor uses.
 	"""
 	schema_path = Path(schema_dir) / 'schema.py'
 	schema_path.write_text(_SCHEMA_SOURCE)
-	server = PullDiagnosticServer('test-parse', 'v1', target=str(schema_path))
+	extra_path = Path(schema_dir) / 'extra.py'
+	extra_path.write_text(_EXTRA_SCHEMA_SOURCE)
+	server = PullDiagnosticServer('test-parse', 'v1',
+		target=str(schema_path), extras=[str(extra_path)])
 	assert server.state.base is not None, 'schema failed to load'
 	return server
+
+def _tag_errors(diagnostics):
+	"""
+	Return the messages of diagnostics that report an unrecognized tag.
+	"""
+	return [d.message for d in diagnostics
+		if 'unrecognized tag' in d.message]
 
 def _parse(server, source):
 	"""
@@ -118,6 +160,28 @@ def test_missing_required_key_is_reported(server):
 	assert any('message' in d.message for d in diagnostics), \
 		f'expected a missing key error, got {[d.message for d in diagnostics]}'
 
+def test_extra_schema_tag_not_flagged(server):
+	"""
+	A document tagged by an extra schema must not be reported as an unrecognized
+	tag. This guards the multi-schema tag universe: before the fix the validator
+	only knew the primary base's tags, so !eventlog was flagged on every extra
+	schema data file. The tag is also a superset of the primary tag !event,
+	confirming exact rather than substring tag matching.
+	"""
+	diagnostics = _parse(server, _EXTRA_TAG_DOC)
+	assert not _tag_errors(diagnostics), \
+		f'extra schema tag was wrongly flagged: {_tag_errors(diagnostics)}'
+
+def test_unknown_tag_still_flagged_with_extras(server):
+	"""
+	A genuinely unknown tag must still be reported even when extra schemas are
+	loaded, confirming the multi-schema fix widened the tag universe rather than
+	disabling tag checking.
+	"""
+	diagnostics = _parse(server, _UNKNOWN_TAG_DOC)
+	assert any('!nosuchtag' in m for m in _tag_errors(diagnostics)), \
+		f'expected !nosuchtag to be flagged, got {_tag_errors(diagnostics)}'
+
 def _run_all():
 	"""
 	Run every test in this module against a single server instance.
@@ -125,7 +189,9 @@ def _run_all():
 	tests = [
 		test_valid_datetime_document_has_no_diagnostics,
 		test_unrecognized_tag_is_reported,
-		test_missing_required_key_is_reported,]
+		test_missing_required_key_is_reported,
+		test_extra_schema_tag_not_flagged,
+		test_unknown_tag_still_flagged_with_extras,]
 	with tempfile.TemporaryDirectory() as schema_dir:
 		server = _make_server(schema_dir)
 		for fn in tests:

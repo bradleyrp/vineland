@@ -236,10 +236,17 @@ def _find_unknown_tags(raw, known_tags, path=()):
 			yield from _find_unknown_tags(
 				item, known_tags, path + (i,))
 
-def collect_tag_errors(raw, base):
+def known_tags_for(base):
 	"""
-	Build the set of known tags from registered tables and check the raw YAML
-	tree for unrecognized tags. Returns a list of TagError objects.
+	Return the set of YAML tags a single base recognizes: one tag per table,
+	including the document wrapper, plus any custom tags registered on the
+	schema.
+
+	This is the correct tag universe for a single-schema document. Callers that
+	load additional schemas alongside the primary, such as the language server
+	with extra targets, must instead validate against the union of every loaded
+	schema's tags, otherwise tags contributed by those schemas are reported as
+	unrecognized. See LSPState.known_tags for that union.
 	"""
 	tables = base.get_tables(include_document=True)
 	known_tags = {f'!{name}' for name in tables.keys()}
@@ -248,6 +255,16 @@ def collect_tag_errors(raw, base):
 	if schema is not None:
 		known_tags.update(
 			tag for tag, _, _ in getattr(schema, '_custom_tags', []))
+	return known_tags
+
+def collect_tag_errors(raw, known_tags):
+	"""
+	Check the raw YAML tree for tags that are not in known_tags, the set of
+	recognized tags supplied by the caller. Returns a list of TagError objects.
+	The tag universe is passed in rather than derived from a single base so that
+	multi-schema callers cannot silently validate against only the primary
+	schema's tags.
+	"""
 	errors = []
 	for path, tag_str in _find_unknown_tags(raw, known_tags):
 		errors.append(TagError(
@@ -288,22 +305,24 @@ def _find_nested_placeholders(item, path, visited=None):
 						yield from _find_nested_placeholders(
 							child, child_path, visited)
 
-def collect_errors(catalog,base):
+def collect_errors(catalog,base,*,known_tags):
 	"""
 	Walk catalog nodes, check for exception reports, and classify each error
 	into missing keys and extra keys. Also check the catalog's raw tree for
-	unrecognized YAML tags. Returns a list of ValidationError objects, ordered
+	tags not in known_tags. Returns a list of ValidationError objects, ordered
 	with TagError entries first.
 
 	The raw tree is taken from the catalog rather than a separate argument so
 	that tag validation can never be skipped by a caller that forgets to pass
-	it.
+	it. The known_tags set is a required argument, with no single-base default,
+	so that a multi-schema caller cannot accidentally validate against only the
+	primary schema's tags. Use known_tags_for to build it for a single base.
 	"""
 	# check for unrecognized tags in the raw tree
 	raw = catalog.raw
 	tag_errors = []
 	if raw is not None:
-		tag_errors = collect_tag_errors(raw, base)
+		tag_errors = collect_tag_errors(raw, known_tags)
 	# compute relationship keys from the base tables
 	joiner = {}
 	for tablename,cls in base.__tables__.items():
@@ -365,28 +384,35 @@ def format_errors(errors):
 		lines.extend(err.render())
 	return '\n'.join(lines)
 
-def validate_loaded(base,data_raw,data,doc=None):
+def validate_loaded(base,data_raw,data,doc=None,*,known_tags):
 	"""
 	Validate an already-loaded truss document. Builds the catalog and collects
 	errors. Callers that have already parsed the YAML, such as the language
 	server which stashes the raw tree for completions, use this to avoid
 	reparsing. Returns a pair of the catalog and the list of ValidationError
 	objects.
+
+	known_tags is the set of recognized tags to validate against, required so
+	that a multi-schema caller passes the union of every loaded schema's tags.
+	Single-base callers pass known_tags_for(base).
 	"""
 	catalog = CatalogYAML(raw=data_raw,alt=data,doc=doc)
-	errors = collect_errors(catalog,base)
+	errors = collect_errors(catalog,base,known_tags=known_tags)
 	return catalog,errors
 
-def validate_document(text,base,doc=None):
+def validate_document(text,base,doc=None,*,known_tags):
 	"""
 	Load and validate a truss YAML document from source text in one call. This
-	is the single shared entry point behind truss_load, the command line
-	validator, and the language server so that every path parses, catalogs, and
-	checks a document the same way. Returns a pair of the catalog and the list
-	of ValidationError objects.
+	is the shared entry point behind truss_load and the command line validator,
+	so that every path parses, catalogs, and checks a document the same way. The
+	language server pre-parses the raw tree for completions and so calls
+	validate_loaded directly. Returns a pair of the catalog and the list of
+	ValidationError objects.
+
+	known_tags is required. Single-base callers pass known_tags_for(base).
 	"""
 	y = get_yaml(base)
 	yaml_validator = make_yaml_validator(base)
 	data_raw = yaml_validator.load(text)
 	data = y.load(text)
-	return validate_loaded(base,data_raw,data,doc=doc)
+	return validate_loaded(base,data_raw,data,doc=doc,known_tags=known_tags)

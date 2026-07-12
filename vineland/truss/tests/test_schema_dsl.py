@@ -15,6 +15,7 @@ import logging
 from vineland.truss.lsp import MockLSPServerDocument
 from vineland.truss.validate import CatalogYAML, collect_errors
 from vineland.truss.validate import make_yaml_validator
+from vineland.truss.validate import known_tags_for
 import tempfile
 import datetime as dt
 from typing import Annotated
@@ -163,7 +164,8 @@ def test_join_ref_resolution(dsl_base, in_memory_engine):
 	try:
 		doc = MockLSPServerDocument(temp_fn)
 		catalog = CatalogYAML(raw=data_raw, alt=data, doc=doc)
-		errs = collect_errors(catalog, dsl_base)
+		errs = collect_errors(catalog, dsl_base,
+			known_tags=known_tags_for(dsl_base))
 		assert not errs, f"unexpected schema errors: {errs}"
 		from vineland.truss.lsp import bulk_insert_isolated
 		from vineland.truss.preprocess import resolve_join_refs
