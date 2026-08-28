@@ -67,7 +67,7 @@ endef
 
 .PHONY: test
 test:
-	$(LOCAL_VENV)/bin/python -m unittest
+	$(LOCAL_VENV)/bin/python -m pytest vineland
 
 ### ENVIRONMENT
 

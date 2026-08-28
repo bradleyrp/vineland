@@ -174,11 +174,11 @@ def test_unrecognized_tag_is_reported(server):
 	tagged = [d for d in diagnostics
 		if d.severity == types.DiagnosticSeverity.Error
 		and 'unrecognized tag' in d.message and '!eventt' in d.message]
-	assert tagged, \
-		f'expected an unrecognized tag error, got {[d.message for d in diagnostics]}'
+	messages = [d.message for d in diagnostics]
+	assert tagged, f'expected an unrecognized tag error, got {messages}'
 	# !eventt is on line index 2 of _BAD_TAG_DOC
 	assert tagged[0].range.start.line == 2, \
-		f'tag error should point at the tag line, got {tagged[0].range.start.line}'
+		f'tag error should point at the tag line, got {tagged[0].range}'
 
 def test_missing_required_key_is_reported(server):
 	"""

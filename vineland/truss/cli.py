@@ -39,7 +39,9 @@ def pytest_cli(verbose):
 	Run truss tests.
 	"""
 	import pytest
-	args = ['vineland/truss/tests']
+	# resolve the tests relative to this package so the command works from
+	#   any working directory
+	args = [str(Path(__file__).parent / 'tests')]
 	if verbose:
 		args.append('-v')
 	raise SystemExit(pytest.main(args))
