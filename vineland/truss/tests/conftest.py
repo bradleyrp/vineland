@@ -6,10 +6,12 @@ from sqlite3 import Connection as SQLite3Connection
 from sqlalchemy import create_engine, event
 from vineland.truss.truss import make_truss_document
 
-# test_schema.py registers YAML tags that conflict with test_schema_dsl.py,
-#   so it runs in a subprocess
-collect_ignore = ['test_schema.py', 'test_schema_hooks.py', 'test_lsp_parse.py',
-	'sandbox']
+# test_schema.py finalizes a second schema that conflicts with the DSL base
+#   through SQLAlchemy's process-wide mapper configuration, and the language
+#   server modules are standalone scripts, so those run in subprocesses.
+#   test_schema_hooks.py defines no tables and is collected directly
+collect_ignore = ['test_schema.py', 'test_lsp_parse.py',
+	'test_lsp_hooks.py', 'sandbox']
 
 @pytest.fixture(scope='session')
 def dsl_base():

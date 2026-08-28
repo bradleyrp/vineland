@@ -481,7 +481,7 @@ The LSP server loads data providers from all schemas at startup and routes diagn
 
 ### Tests
 
-Tests for the hook API are in `vineland.truss.tests.test_schema_hooks`, run via `test_hooks_schema.py` in a subprocess. Contract tests for the DSL are in `test_dsl_contracts.py`.
+Tests for the hook API are in `vineland.truss.tests.test_schema_hooks`, and the hooks are driven through the language server in `test_lsp_hooks.py`. Contract tests for the DSL are in `test_dsl_contracts.py`.
 
 ## Known issues
 

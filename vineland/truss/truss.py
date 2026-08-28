@@ -805,6 +805,12 @@ def make_truss_document(Base):  # noqa: C901
 			table_name = getattr(cls,'fullname',None)
 		if table_name is None:
 			raise AssertionError(f'cannot get the tablename from cls: {cls}')
+		# add the foreign key column before the relationship that uses it, so
+		#   that a mapper configured earlier in the process can initialize the
+		#   relationship immediately without a missing-column error
+		document_id: Mapped[int] = mapped_column(
+			ForeignKey("document.id"))
+		setattr(cls, "document_id", document_id)
 		# link this table up to the document
 		document: Mapped[Document] = relationship(Document,
 			back_populates=table_name,
@@ -825,6 +831,3 @@ def make_truss_document(Base):  # noqa: C901
 			cascade_backrefs=False,
 			cascade="merge",)
 		setattr(cls, "document", document)
-		document_id: Mapped[int] = mapped_column(
-			ForeignKey("document.id"))
-		setattr(cls, "document_id", document_id)

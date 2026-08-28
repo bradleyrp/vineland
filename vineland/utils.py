@@ -2,6 +2,7 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 import io
+import os
 import re
 import sys
 import subprocess
@@ -138,13 +139,29 @@ class classprop:
 
 def import_remote(*,name,path):
 	"""
-	Import a script remotely and assign a module name.
+	Import a script from a path under the given module name and register it in
+	sys.modules, so that tools such as inspect.getfile can find the source of
+	the classes it defines. A module already registered under that name is
+	replaced. Use a name unique to the path when several scripts are loaded.
 	"""
 	# via claude sonnet 4.5
 	spec = importlib.util.spec_from_file_location(name,path)
 	mod = importlib.util.module_from_spec(spec)  # pyright: ignore[reportArgumentType]  # noqa: E501
+	sys.modules[name] = mod
 	spec.loader.exec_module(mod)  # pyright: ignore[reportOptionalMemberAccess]
 	return mod
+
+def module_name_for_path(path):
+	"""
+	Return a module name unique to a script path, for import_remote. The name
+	combines the file stem with a short hash of the absolute path so that two
+	scripts called schema.py in different directories do not collide.
+	"""
+	import hashlib
+	resolved = os.path.abspath(os.path.expanduser(str(path)))
+	stem = re.sub(r'\W', '_', os.path.splitext(os.path.basename(resolved))[0])
+	digest = hashlib.sha1(resolved.encode()).hexdigest()[:8]
+	return f'vineland_target_{stem}_{digest}'
 
 def yaml_str(*,yaml,obj,**options):
 	"""

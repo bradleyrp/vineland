@@ -33,6 +33,7 @@ from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
 from vineland.truss.schema import schema_for
 from vineland import import_remote
+from vineland.utils import module_name_for_path
 import traceback
 
 from typing import TYPE_CHECKING
@@ -93,7 +94,8 @@ def get_truss_target(target):
 		target = Path(target).expanduser().absolute()
 	if isinstance(target,Path):
 		if target.exists():
-			module = import_remote(name='schema',path=target._str)
+			module = import_remote(
+				name=module_name_for_path(target),path=str(target))
 			return module.Base
 		else:
 			raise Exception(f'path {target} does not exist')
@@ -1541,7 +1543,8 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
 		raise Exception(f'cannot find {path_script}')
-	mod = import_remote(name='schema',path=path_script)
+	mod = import_remote(
+		name=module_name_for_path(path_script),path=path_script)
 	Base = mod.Base
 	# finalize the document so join table classes are created and registered
 	#   in __tables__ before we enumerate YAML tags
