@@ -8,15 +8,13 @@ The `vineland.truss` (truss) module provides a simple method for using a domain-
 
 ## Tests
 
-- Primary tests are available via `vv truss test` or `pytest vineland/truss/tests`.
+- Run the whole suite with `make test` or `pytest vineland` from the repository, or the truss tests alone with `vv truss test` from any directory.
 - The [LSP sandbox](#lsp-sandbox) instructions provide a self-contained test of LSP features which can be reviewed with `vv truss lsp demo`.
+- The rules the package promises are collected in `docs/contracts.md` at the repository root.
 
 ### Use cases
 
-This code was designed for a general purpose but it sits upstream of a few ongoing projects that will feed back features, design constraints, and provide naturalistic testing.
-
-- The `overspack` code for supervising [Spack](https://spack.io) on a high-performance computing (HPC) cluster.
-- The `benchtest` program that acts as a test suite for capturing minimum working examples (MWEs) and regression testing on an HPC cluster.
+This code was designed for a general purpose but it sits upstream of a few ongoing projects that feed back features, design constraints, and naturalistic testing: a personal tracking CLI with semantic hooks, a task tracker using `RefList` cross-references, a transcript pipeline with several bases, and the `benchtest` program that captures minimum working examples (MWEs) for regression testing on an HPC cluster.
 
 ## Concept
 
@@ -26,14 +24,16 @@ The `vineland.truss` features are focused on a *document*, a representation of a
 
 ## Features
 
-In addition to this basic workflow, we are currently developing the following features:
+Beyond the document workflow, two features connect a schema to the environment it runs in:
 
-1. **Configuration.** A code that uses `vineland.truss` can store configuration options in `~/config/<app_name>/settints.yaml`. This can also serve as an index of places where we define the schema, which can be connected to an LSP to 
-2. **Editor hooks.** The `vineland.truss` codes are designed for the end-user, namely a developer or researcher using it for metadata or configuration management, to connect a schema with a YAML document in an editor. The LSP can then validate the document according to the schema.
+1. **Configuration.** A code that uses `vineland.truss` can store its settings in `~/.config/<app_name>/settings.yaml` as a tagged object and resolve them in layers with `resolve_settings`, from defaults through the file, environment variables, and command line arguments. See the settings section of `docs/contracts.md`.
+2. **Editor hooks.** The end-user, a developer or researcher using the schema for metadata or configuration management, connects the schema with a YAML document in an editor. The language server validates the document against the schema and offers completions, and semantic hooks extend it to line-oriented content.
 
 ## Defining a schema
 
 The schema is defined by subclassing `TrussBase` and then subclassing from that base. The DSL infers SQLAlchemy columns, foreign keys, relationships, and join tables from type annotations. Multiple independent schemas can coexist in the same module by creating separate `TrussBase` subclasses, each with its own isolated YAML instance and model registry.
+
+The same engine is available explicitly: create a `Schema()`, decorate table classes with `@schema.table`, and call `schema.base()` to obtain the base. This form takes a `table_order` argument and is where custom tags and semantic hooks are registered. `schema_for(base)` returns the `Schema` behind a base built either way.
 
 We also retain the so-called raw or direct version of our schema in a separate test (see tests at `vineland.truss.tests.schema`) to demonstrate that it is possible to define your model directly using SQLAlchemy instead. This second form also indirectly demonstrates the benefits of the DSL, and is retained for testing purposes, by showing the reader the requirement to manually define relationships between the objects and also filter some of the explicit, cascading foreign keys in order to write them directly in SQLAlchemy and later read them from a more concise YAML document.
 
@@ -76,7 +76,9 @@ class Comment(Base):
 
 ### Finalization
 
-The DSL uses lazy finalization: it collects blueprint classes but does not generate the real SQLAlchemy models until finalization occurs. Finalization happens automatically on first attribute access, e.g. accessing `Base.__tables__`, via the metaclass `__getattr__`.
+The DSL uses lazy finalization: it collects blueprint classes but does not generate the real SQLAlchemy models until finalization occurs. Finalization happens automatically on first attribute access, e.g. accessing `Base.__tables__`, via the metaclass `__getattr__`, on first instantiation of a table class, or on the first YAML load of a tagged object.
+
+Every table must be defined before finalization. Defining a table class after the base is finalized raises `RuntimeError` at the class statement, so a schema split across modules must import all of them before the base is used. Finalization also rebinds each blueprint name in its defining module to the generated model; a name imported elsewhere before finalization still refers to the blueprint, so import models after finalization or read them from `Base.__tables__`.
 
 Finalization registers YAML tag constructors and representers on the per-schema YAML instance so that tags like `!author` and `!article` are recognized during loading and dumping. Before finalization, the YAML instance exists but has no tags registered, so any load or dump would silently fail to handle custom tags.
 
@@ -101,6 +103,12 @@ yaml_plain = get_yaml()
 
 When `base` is provided, `get_yaml` returns the per-schema instance and raises `ValueError` if the base lacks a `_yaml` attribute (i.e. it was not created by `@truss_base` or `TrussBase`). When called without a base, it returns a default YAML instance suitable for plain YAML that does not use truss tags.
 
+To obtain a fresh instance that is not bound to any schema, use `make_isolated_yaml`. It returns a ruamel instance with private constructor and representer registries, so you can register custom tag constructors or representers on it without polluting other schemas or the shared default instance.
+
+Every schema YAML instance, and every instance from `make_isolated_yaml`, automatically dumps `pathlib.Path` values as plain strings, since schemas commonly hold filesystem paths in configuration. To add that behavior to a YAML instance built by other means, for example the shared default instance, call `register_path_representer(base)`; it is idempotent.
+
+When loading may fail, `load_error(obj)` returns a human-readable reason if a loaded object failed to construct, or `None` if it loaded cleanly. This reads the construction report without reaching into private attributes, which is useful for reporting why a document or settings file could not be loaded.
+
 ## Field types
 
 ### Scalar columns
@@ -116,31 +124,42 @@ Bare Python types map to SQLAlchemy column types:
 | `datetime.datetime` | `DateTime(timezone=True)`  |
 | `datetime.date`     | `Date`                     |
 | `list[str]`         | `String` (JSON-serialized) |
+| `pathlib.Path`      | `String`                   |
+
+Any other annotation raises `TypeError` at finalization naming the field. A `list[str]` field holds the JSON string after assignment, so read it back with `json.loads`. A `Path` field holds whatever was assigned and is a string after a YAML load.
 
 ### Column markers
 
 Markers are applied via `typing.Annotated`:
 
-- `Unique` -- adds a unique constraint to the column
+- `Unique` -- adds a unique constraint to the column and makes it the natural key
 - `MaxLen(n)` -- sets the column to `String(n)`
 - `RefList(key_field)` -- marks a `list[str]` column as containing string references to another table's field, resolved during preprocessing
+- `Desc(text)` -- description carried into the generated JSON Schema
+- `Now` -- an optional datetime or date column defaults to the insertion time in UTC
+
+Markers are read on either side of an optional union, so `Annotated[str, MaxLen(50)] | None` and `Annotated[str | None, MaxLen(50)]` behave the same.
 
 ### Relationships
 
 Relationships are expressed by referencing other class names:
 
-- **Many-to-one**: `"ClassName" = None` -- creates a foreign key column (`classname_id`) on this table pointing to the referenced table
+- **Many-to-one**: `"ClassName" = None` -- creates a foreign key column (`classname_id`) on this table pointing to the referenced table; `Optional["ClassName"]` and `"ClassName | None"` are accepted as well
 - **One-to-many**: `list["ClassName"]` -- creates a foreign key on the child table pointing back to this table, with cascade delete
 - **Many-to-many**: when both sides declare `list["OtherClass"]`, an automatic join table is created with alphabetically sorted name (e.g. `article_tag`)
 
 ### Defaults and nullability
 
-- Fields with `= None` default are nullable
-- Fields without a default are required (`NOT NULL`)
+- Fields with `= None` default or a `X | None` annotation are nullable
+- Fields without a default are required (`NOT NULL`) and are required keys in YAML
+- An optional datetime stores NULL unless marked with `Now`
+- List relationships such as `article: list["Article"]` are optional at construction even though a type checker treats them as required
 
 ## Custom validators
 
-Methods defined on blueprint classes are preserved on the generated SQLAlchemy model. This includes `@validates` decorators and any other custom methods. The DSL auto-generates validators for `datetime` and `date` fields, but user-defined validators override them.
+Methods defined on blueprint classes are preserved on the generated SQLAlchemy model. This includes `@validates` decorators and any other custom methods.
+
+`datetime` and `date` fields are handled by coercing column types (`_CoercingDateTime` and `_CoercingDate`) rather than generated validators. These parse ISO-format strings into datetime and date objects at the database boundary, so a value loaded from YAML as a string, for example a quoted timestamp, is coerced regardless of how it was assigned. Because the coercion lives on the column type it applies to optional fields as well and cannot be bypassed by a code path that sets the attribute directly.
 
 ``` python
 from sqlalchemy.orm import validates
@@ -168,9 +187,13 @@ class Base(TrussBase):
 
 ## YAML tags
 
-Each table class registers a YAML tag matching its snake_case table name. The tag is used during YAML serialization and deserialization to map nodes to SQLAlchemy model instances. FOr example, `class MediaFile` becomes a `!media_file` YAML tag.
+Each table class registers a YAML tag matching its snake_case table name, or `__tablename__` when set. The tag is used during YAML serialization and deserialization to map nodes to SQLAlchemy model instances. For example, `class MediaFile` becomes a `!media_file` YAML tag and `class HTTPServer` becomes `!http_server`.
 
 YAML field names correspond to the relationship field names declared in the schema class. For example, `comment:` in YAML maps to the `comment` field on `Article`.
+
+### Tag validation across multiple schemas
+
+The language server can load a primary schema plus additional schemas passed as extra targets (`-e`), and a data file is often tagged by one of those extra schemas rather than the primary. Unrecognized-tag validation therefore checks a document against the union of every loaded schema's tags, not just the primary base's tags. The `known_tags_for` helper builds the tag set for a single base, and `LSPState.known_tags` builds the union across all loaded schemas. The validator entry points require this tag set as an explicit argument so that a multi-schema caller cannot accidentally validate against only the primary schema. Note that missing-key, invalid-key, and database validation remain scoped to the owning base, since only that base can construct the tagged objects. As a result, a document rooted at an extra schema's tag receives only tag validation and any diagnostics its schema provides through hooks; missing-key, invalid-key, type, and database-constraint checks apply solely to the primary schema's own documents.
 
 ## Preprocessing
 
@@ -187,7 +210,7 @@ The full preprocessing pipeline for a raw YAML document:
 1. **Anchor/alias resolution.** Standard YAML aliases (`*name`) are resolved to their anchor values.
 2. Option to add custom tags, for example **`!cat` expansion**, which could concatenate sequences into strings *without* writing extra Python code in the schema.
 3. **Model tag construction.** Tags like `!author`, `!article`, etc. construct their corresponding SQLAlchemy model instances.
-4. **Reference resolution.** `RefList` fields containing string references are resolved to object references via `resolve_refs()`.
+4. **Reference resolution.** `RefList` fields containing string references are resolved via `resolve_refs()`, which stores the matched objects on a `<field>_refs` attribute and leaves the column's JSON string in place.
 5. **Plain list expansion.** Simple lists are optionally expanded into dedicated table objects via `expand_plain_lists()`.
 
 ## Complete example
@@ -279,7 +302,7 @@ When the cursor is on a field inside a join table row (e.g. `article:` on an `ar
 
 ### Command-line validation
 
-The same validation pipeline is available without the LSP via `vv truss lsp validate`. Implemented in `lsp.py:lsp_validate`.
+The same validation pipeline is available without the LSP via `vv truss lsp validate -t schema.py -f data.yaml`. Implemented in `lsp.py:lsp_validate`. The `start` command serves over stdio only.
 
 ## LSP sandbox
 
@@ -306,6 +329,8 @@ vv truss lsp demo -p ~/worker/my-demo
 
 All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`.
 
+The sandbox includes a generated `.truss-schema.json`, a JSON Schema that LSP-yaml and yaml-language-server use for tag and key validation in Sublime Text and Helix. It is a static snapshot of the schema, so editing the schema without regenerating it leaves those editors validating against stale tags and keys. Since the truss LSP server reads the schema live, it compares the live schema against the sibling `.truss-schema.json` and warns at the top of the document when they drift, so a stale artifact does not fail silently. Regenerate with `vv truss lsp sandbox -p <path>` to clear the warning. To keep the truss server and the JSON Schema from reporting the same key errors twice, the generated Sublime and Helix configurations run the truss server with `--no-schema-keys`, which leaves missing-key and invalid-key reporting to LSP-yaml.
+
 The LSP server validates the YAML document against the schema and provides diagnostics for missing keys, invalid keys, and database constraint violations.
 
 You can also validate a YAML file from the command line without starting the LSP:
@@ -318,7 +343,7 @@ vv truss lsp validate -t schema.py -f data.yaml
 
 The standard truss LSP validates YAML structure against a schema: missing keys, unrecognized tags, and database constraints. Schema hooks extend this to validate the *content* of text lines within YAML documents, enabling diagnostics, hover information, code actions, and computed annotations for line-oriented data formats stored in YAML. This semantic annotation complements the schema itself and makes it possible to create more regimented data types without formally tagging them.
 
-The hook system is built on the `Schema` class rather than `TrussBase`. A schema with hooks does not need to define any table classes. It registers a custom YAML tag, a line parser, and one or more hooks that the LSP server calls for documents matching that tag.
+The hook system is built on the `Schema` class rather than `TrussBase`. A schema with hooks does not need to define any table classes. It registers a custom YAML tag, a line parser, and one or more hooks that the LSP server calls for documents whose first non-comment line carries that tag. The server reads them back through `schema.hooks()`, `schema.hook(name)`, and `schema.data_providers`, which are the stable names to use from outside the package as well.
 
 ### Overview
 
@@ -456,7 +481,17 @@ The LSP server loads data providers from all schemas at startup and routes diagn
 
 ### Tests
 
-Tests for the hook API are in `vineland.truss.tests.test_schema_hooks`, run via `test_hooks_schema.py` in a subprocess to avoid YAML tag conflicts with the other schema tests.
+Tests for the hook API are in `vineland.truss.tests.test_schema_hooks`, and the hooks are driven through the language server in `test_lsp_hooks.py`. Contract tests for the DSL are in `test_dsl_contracts.py`.
+
+## Known issues
+
+### Misleading errors from `additionalProperties`
+
+The JSON schema generated by `generate_json_schema` sets `additionalProperties: false` on each table definition. When a YAML entry contains a key that is not in the schema, the YAML LSP validator rejects the entire object, and the error marker may land on a different key than the one causing the problem. For example, adding a `detail` key to an `!alias` entry that only defines `name` and `alias` can produce an error on `alias` rather than `detail`.
+
+This is a limitation of how JSON Schema validators report `additionalProperties` violations. The validator does not distinguish "this key is the extra one" from "this object has an extra key," so the squiggle can appear on any property in the mapping. The fix is to add the missing field to the schema class, but the error message gives no indication of which field is actually unrecognized.
+
+A future improvement would be to replace `additionalProperties: false` with a truss-level diagnostic hook that compares each mapping's keys against the schema's known columns and reports the specific unknown key by name and line number.
 
 ## Future work
 

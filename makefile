@@ -67,14 +67,15 @@ endef
 
 .PHONY: test
 test:
-	$(LOCAL_VENV)/bin/python -m unittest
+	$(LOCAL_VENV)/bin/python -m pytest vineland
 
 ### ENVIRONMENT
 
 .PHONY: install
 # use uv to link editable packages via tool.uv.sources in pyproject.toml
-# use EXTRAS=dev to install optional dependencies e.g. make install EXTRAS=dev
-EXTRAS ?=
+# the default installs every runtime extra. use EXTRAS=dev for the linters or
+#   EXTRAS= for the core helpers only, e.g. make install EXTRAS=
+EXTRAS ?= truss,lsp,test
 INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.sh
 	@if [ -x "$$(command -v uv)" ]; then \

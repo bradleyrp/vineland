@@ -15,6 +15,7 @@ import logging
 from vineland.truss.lsp import MockLSPServerDocument
 from vineland.truss.validate import CatalogYAML, collect_errors
 from vineland.truss.validate import make_yaml_validator
+from vineland.truss.validate import known_tags_for
 import tempfile
 import datetime as dt
 from typing import Annotated
@@ -163,7 +164,8 @@ def test_join_ref_resolution(dsl_base, in_memory_engine):
 	try:
 		doc = MockLSPServerDocument(temp_fn)
 		catalog = CatalogYAML(raw=data_raw, alt=data, doc=doc)
-		errs = collect_errors(catalog, dsl_base)
+		errs = collect_errors(catalog, dsl_base,
+			known_tags=known_tags_for(dsl_base))
 		assert not errs, f"unexpected schema errors: {errs}"
 		from vineland.truss.lsp import bulk_insert_isolated
 		from vineland.truss.preprocess import resolve_join_refs
@@ -201,6 +203,46 @@ def test_join_ref_resolution(dsl_base, in_memory_engine):
 					"tag_id should be resolved"
 	finally:
 		os.unlink(temp_fn)
+
+def test_make_isolated_yaml_registers_path_representer():
+	"""
+	A YAML instance from make_isolated_yaml dumps pathlib.Path values as plain
+	strings rather than raising, since the Path representer is registered
+	automatically.
+	"""
+	from vineland import make_isolated_yaml
+	from pathlib import Path
+	y = make_isolated_yaml()
+	stream = StringIO()
+	y.dump({'p': Path('/tmp/a/b.txt')}, stream)
+	text = stream.getvalue()
+	assert '/tmp/a/b.txt' in text and 'PosixPath' not in text, \
+		f'expected a plain string path, got {text!r}'
+
+def test_schema_yaml_dumps_path(dsl_base):
+	"""
+	A schema's YAML instance inherits the automatic Path representer, so dumping
+	a value that contains a Path does not raise.
+	"""
+	from pathlib import Path
+	yaml = get_yaml(dsl_base)
+	stream = StringIO()
+	yaml.dump({'path': Path('/var/data/x.yaml')}, stream)
+	assert '/var/data/x.yaml' in stream.getvalue()
+
+def test_load_error_reports_failure(dsl_base):
+	"""
+	load_error returns None for a cleanly loaded object and a human-readable
+	reason for one that failed to construct.
+	"""
+	from vineland import load_error
+	yaml = get_yaml(dsl_base)
+	good = yaml.load("!article\n title: t\n body: b\n")
+	assert load_error(good) is None
+	bad = yaml.load("!article\n body: b\n")
+	reason = load_error(bad)
+	assert reason and 'title' in reason, \
+		f'expected the failure reason to mention title, got {reason!r}'
 
 if __name__ == '__main__':
 
@@ -242,6 +284,9 @@ if __name__ == '__main__':
 		test_yaml_load,
 		test_database_operations,
 		test_join_ref_resolution,
+		test_make_isolated_yaml_registers_path_representer,
+		test_schema_yaml_dumps_path,
+		test_load_error_reports_failure,
 	]
 	import inspect
 	for fn in tests:

@@ -22,3 +22,5 @@ build/
 .mypy_cache
 # ignore uv.lock because this code should be more portable
 uv.lock
+# ignore sandboxes
+sandbox/
