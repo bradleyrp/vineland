@@ -121,7 +121,7 @@ if __name__ == '__main__':
 
 	# simulate what the LSP does
 	providers = {}
-	for name, func in schema._data_providers.items():
+	for name, func in schema.data_providers.items():
 		providers[name] = func()
 	print(f'providers: {list(providers.keys())}')
 

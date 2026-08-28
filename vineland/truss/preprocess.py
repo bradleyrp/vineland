@@ -5,9 +5,11 @@
 Pre-processor for raw YAML documents.
 
 Converts raw (human-authored) YAML into mature truss-compatible documents:
-	1. Resolves string references (e.g. `blocks: [<hashcode>]`) to object refs
+	1. Resolves string references in RefList fields to object references,
+	   exposed on a sibling attribute named <field>_refs
 	2. Expands plain lists to dedicated table objects (e.g. tags -> Tag objects)
-	3. Optionally serializes to YAML with anchors/aliases
+	3. Resolves string references in join table rows to foreign key ids once
+	   the parent rows are in a session
 """
 
 import json
@@ -66,61 +68,67 @@ def resolve_join_refs(session, Base):
 			instance._pending_refs = {}
 	return errors
 
-def resolve_refs(raw_docs, Base, *, ref_key='t'):  # noqa: C901
+def _index_by_key(docs, key_field):
 	"""
-	Convert raw YAML documents to mature truss-compatible objects.
+	Map the value of key_field to the document that carries it, for every
+	document in docs that has the field. Objects are read by attribute and
+	plain mappings by key.
 	"""
-	# procedure
-	#   1. index all objects by their ref key
-	#   2. walk RefList fields, replace strings with object refs
-	#   3. return a list of mature objects
-	#      note that this feature provides elegant referencing without using
-	#        foreign keys or relying on nesting, which is only possible for
-	#        many-to-one relations
-
-	# first pass: index objects by ref key
 	index = {}
-	for doc in raw_docs:
+	for doc in docs:
 		if doc is None:
 			continue
-		# check if this object has a ref key
-		val = None
-		if hasattr(doc, ref_key):
-			val = getattr(doc, ref_key, None)
-		elif isinstance(doc, dict) and ref_key in doc:
-			val = doc[ref_key]
+		if isinstance(doc, dict):
+			val = doc.get(key_field)
+		else:
+			val = getattr(doc, key_field, None)
 		if val is not None:
 			index[val] = doc
+	return index
 
-	# second pass: resolve RefList fields
-	for doc in raw_docs:
-		if doc is None:
-			continue
-		cls = type(doc)
-		ref_list_fields = getattr(cls, '_ref_list_fields', None)
-		if ref_list_fields is None:
+def resolve_refs(raw_docs, Base, *, ref_key='t'):
+	"""
+	Resolve the string references held in RefList fields.
+
+	A RefList(key_field) column stores a JSON list of strings, each naming
+	another document by the value of its key_field. For every such column on
+	every document, this looks up each string among raw_docs and stores the
+	result on a sibling attribute named <field>_refs, a list holding the
+	matched object where one was found and the original string otherwise. The
+	column itself is left as stored, since it is a string column and cannot
+	hold objects. The ref_key argument is the key field used when a RefList
+	marker was declared without one. Returns raw_docs with None entries
+	removed.
+
+	This provides referencing between rows without foreign keys or nesting,
+	which only cover many-to-one relations.
+	"""
+	docs = [doc for doc in raw_docs if doc is not None]
+	indexes = {}
+	for doc in docs:
+		ref_list_fields = getattr(type(doc), '_ref_list_fields', None)
+		if not ref_list_fields:
 			continue
 		for field_name, key_field in ref_list_fields.items():
+			key_field = key_field or ref_key
+			if key_field not in indexes:
+				indexes[key_field] = _index_by_key(docs, key_field)
+			index = indexes[key_field]
 			raw_val = getattr(doc, field_name, None)
-			if raw_val is None:
-				continue
-			# decode JSON if stored as string
 			if isinstance(raw_val, str):
 				try:
 					raw_val = json.loads(raw_val)
 				except (json.JSONDecodeError, ValueError):
-					continue
-			if not isinstance(raw_val, list):
-				continue
-			# resolve string refs to objects where possible
+					raw_val = None
 			resolved = []
-			for ref_str in raw_val:
-				if isinstance(ref_str, str) and ref_str in index:
-					resolved.append(index[ref_str])
-				else:
-					resolved.append(ref_str)
-
-	return [doc for doc in raw_docs if doc is not None]
+			if isinstance(raw_val, list):
+				for ref in raw_val:
+					if isinstance(ref, str) and ref in index:
+						resolved.append(index[ref])
+					else:
+						resolved.append(ref)
+			setattr(doc, f'{field_name}_refs', resolved)
+	return docs
 
 def expand_plain_lists(data, Base, *, expansions=None):
 	"""
@@ -154,8 +162,10 @@ def expand_plain_lists(data, Base, *, expansions=None):
 
 def to_mature_yaml(raw_docs, Base, *, ref_key='t') -> str:
 	"""
-	Convert raw documents to mature YAML with anchors/aliases.
-	Topologically sorts to ensure anchors precede aliases.
+	Resolve references with resolve_refs and dump the documents as a
+	multi-document YAML stream using the schema YAML instance. The dump
+	contains the stored columns only, so RefList fields appear as their JSON
+	strings and the resolved <field>_refs attributes are not written.
 	"""
 	y = get_yaml(Base)
 	mature = resolve_refs(raw_docs, Base, ref_key=ref_key)

@@ -15,9 +15,10 @@ import typing
 import datetime as dt
 from typing import get_origin, get_args
 from sqlalchemy import inspect
+from sqlalchemy import TypeDecorator
 from sqlalchemy import String, Integer, Float, Boolean, Date, DateTime
 from vineland.truss.schema import (
-	_resolve_annotation, _classify_field, _snake_case,
+	_resolve_annotation, _classify_field, _snake_case, schema_for,
 	Unique, MaxLen, RefList, Desc)
 
 # map SQLAlchemy column types to JSON Schema types
@@ -47,13 +48,18 @@ def _json_type_for_column(col):
 	Map a SQLAlchemy column to a JSON Schema type dict. String columns also
 	accept numbers because YAML auto-types bare values like 2024.03 as floats.
 	"""
+	# coercing datetime and date columns are TypeDecorator wrappers, so map
+	#   them through the implementation type they wrap
+	col_type = col.type
+	if isinstance(col_type, TypeDecorator):
+		col_type = col_type.impl
 	for sa_type, js_type in _SA_TO_JSON.items():
-		if isinstance(col.type, sa_type):
-			if isinstance(col.type, String):
+		if isinstance(col_type, sa_type):
+			if isinstance(col_type, String):
 				result: dict[str, str | int | list] = {
 					'type': ['string', 'number']}
-				if col.type.length:
-					result['maxLength'] = int(col.type.length)
+				if col_type.length:
+					result['maxLength'] = int(col_type.length)
 				return result
 			result = dict(js_type)
 			return result
@@ -104,10 +110,10 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 	# ensure finalization
 	if hasattr(base, '_finalize'):
 		base._finalize()
-	schema_obj = getattr(base, '_schema', None)
+	schema_obj = schema_for(base, default=None)
 	blueprint_map = {}
 	if schema_obj is not None:
-		blueprint_map = schema_obj._blueprint_map
+		blueprint_map = schema_obj.blueprints
 	table_order = getattr(base, '_table_order', [])
 	tables = base.__tables__
 	defs = {}

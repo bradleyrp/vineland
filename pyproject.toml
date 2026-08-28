@@ -9,26 +9,34 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14"
 dynamic = ["version"]
+# the core dependencies cover interact, utils, and system. the truss data
+#   layer, the language server, and the tests are extras so a project that only
+#   needs debugger_click or basher does not install SQLAlchemy and pygls
 dependencies = [
     "click",
     "ruamel.yaml",
     "psutil",
-    # heavy general requirements
-    "numpy",
-    # vineland/truss
-    "json-five",
-    "sqlalchemy",
-    "sqlalchemy-serializer",
-    # vineland/truss/lsp.py
-    "pygls",
-    # vineland/datastore.py
-    "oslo.concurrency",
-    # testing
-    "pytest",
 ]
 
 [project.optional-dependencies]
+# vineland/truss and vineland/datastore.py
+truss = [
+    "json-five",
+    "sqlalchemy",
+    "sqlalchemy-serializer",
+    "oslo.concurrency",
+]
+# vineland/truss/lsp.py
+lsp = [
+    "vineland[truss]",
+    "pygls",
+]
+test = [
+    "vineland[lsp]",
+    "pytest",
+]
 dev = [
+    "vineland[test]",
     # type checking, note that we also install these in Sublime Text
     "pyright",
     "pylsp-mypy",

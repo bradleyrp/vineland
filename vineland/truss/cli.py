@@ -18,7 +18,6 @@ from vineland.truss.lsp import make_sandbox
 from vineland.truss.config import truss_finder
 from vineland.truss.config import truss_store_init
 
-logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 @cli_parent.group('truss')
@@ -36,9 +35,15 @@ def cli_group(ctx,debug):
 @click.option('--verbose','-v',is_flag=True,default=False)
 def pytest_cli(verbose):
 	"""
-	Run truss tests.
+	Run truss tests. Requires the test extra, installed with
+	pip install "vineland[test]".
 	"""
-	import pytest
+	try:
+		import pytest
+	except ImportError:
+		raise SystemExit(
+			'pytest is not installed. install the test extra with '
+			'pip install "vineland[test]"')
 	# resolve the tests relative to this package so the command works from
 	#   any working directory
 	args = [str(Path(__file__).parent / 'tests')]
@@ -60,22 +65,20 @@ def cli(ctx,debug):
 @cli.command('start')
 @click.option('--target','-t','target_ask',type=str,required=True)
 @click.option('--extra','-e','extras',type=str,multiple=True)
-@click.option('--file','-f','filename',type=str,default=None)
 @click.option('--debug','-D','debug_mode',is_flag=True,default=False)
 @click.option('--schema-keys/--no-schema-keys','report_schema_keys',
 	default=True,
 	help='Report missing-key and invalid-key diagnostics. Disable with '
 		'--no-schema-keys when an LSP-yaml peer already reports them, for '
 		'example the Sublime setup, to avoid duplicate diagnostics.')
-def start_cli(*,target_ask,extras,filename,report_schema_keys,
-		debug_mode=False):
+def start_cli(*,target_ask,extras,report_schema_keys,debug_mode=False):
 	"""
-	Entrypoint for starting an LSP instance.
+	Start the language server over stdio. Use "vv truss lsp validate" to
+	check a single file from the command line.
 	"""
 	return lsp_start(
 		target_ask=target_ask,
 		extras=extras,
-		filename=filename,
 		report_schema_keys=report_schema_keys,
 		debug_mode=debug_mode,)
 

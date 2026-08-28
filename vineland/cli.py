@@ -9,13 +9,15 @@ from typing import Any
 from vineland import debugger_click
 from vineland import interact
 
-logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 def cli_hook():
 	"""
-	Expose the CLI to __main__ and/or console_scripts.
+	Expose the CLI to __main__ and/or console_scripts. Logging is configured
+	here, at the application boundary, rather than at import time so that
+	programs importing vineland keep control of their own logging.
 	"""
+	logging.basicConfig()
 	try:
 		cli_parent(obj={})
 	# suppress excessive traceback from click

@@ -1,12 +1,11 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
-import os
 from pathlib import Path
 import logging
 from typing import Annotated
 from functools import wraps
-from vineland import datastore
+from typing import Any
 from vineland.truss.truss import get_yaml
 from vineland.truss.db import TrussDB
 from vineland.truss.schema import TrussBase
@@ -45,14 +44,22 @@ class TrussStore(Base):
 
 ### UTILITY
 
+def _opener(use_lock) -> Any:
+	"""
+	Return the locked DataStore opener or the builtin open. The lock module
+	is imported on demand because it pulls in oslo.concurrency.
+	"""
+	if use_lock:
+		from vineland.datastore import DataStore
+		return DataStore
+	return open
+
 def get_default_config():
 	"""
 	Use a central location for a default vineland config.
 	"""
 	config_dn = Path.home() / ".config" / "vineland"
 	config_fn = config_dn / "settings.yaml"
-	if not os.path.isdir(config_dn):
-		config_dn.mkdir(parents=True,exist_ok=True)
 	return config_dn, config_fn
 
 def read_config(base=None,*,config_fn,default=None,use_lock=False):
@@ -61,7 +68,7 @@ def read_config(base=None,*,config_fn,default=None,use_lock=False):
 	"""
 	if base is None:
 		base = Base
-	opener = datastore if use_lock else open
+	opener = _opener(use_lock)
 	conf_f = Path(config_fn).expanduser()
 	is_exists = conf_f.exists()
 
@@ -84,8 +91,9 @@ def write_config(base=None,*,data,conf,use_lock=False):
 	"""
 	if base is None:
 		base = Base
-	conf_f = conf.expanduser()
-	opener = datastore if use_lock else open
+	conf_f = Path(conf).expanduser()
+	conf_f.parent.mkdir(parents=True, exist_ok=True)
+	opener = _opener(use_lock)
 	yaml = get_yaml(base)
 	with opener(conf_f,'w') as fp:
 		yaml.dump(data,fp)
@@ -108,10 +116,10 @@ def truss_config(func=None, *, key='_truss_config'):
 	When config is None or not provided, the default vineland config at
 	`~/.config/vineland/settings.yaml` is loaded automatically.
 	Usage:
-		from vineland.truss.config import use_config
-		@use_config
-		def my_function(*, name, config):
-			print(config.store)
+		from vineland.truss.config import truss_config
+		@truss_config
+		def my_function(*, name, _truss_config=None):
+			print(_truss_config.store)
 	"""
 	def decorator(func):
 		@wraps(func)

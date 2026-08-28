@@ -68,7 +68,8 @@ if __name__ == '__main__':
 
 	print('--- blocks with deps ---')
 	for block in resolved:
-		print(f'  {block.name}: deps={block.deps}')
+		names = [dep.name for dep in block.deps_refs]
+		print(f'  {block.name}: deps={block.deps} -> {names}')
 
 	# demonstrate expand_plain_lists with a raw dict
 	raw_data = {

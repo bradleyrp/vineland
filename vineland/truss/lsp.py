@@ -5,10 +5,12 @@ import io
 import os
 import re
 import sys
+import copy
 import json
 import logging
 import warnings
 import importlib
+import contextlib
 from typing import Any
 from pathlib import Path
 from pygls.lsp.server import LanguageServer
@@ -29,6 +31,7 @@ from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
+from vineland.truss.schema import schema_for
 from vineland import import_remote
 import traceback
 
@@ -67,6 +70,19 @@ report_schema_keys_default = True
 
 logger = logging.getLogger(__name__)
 
+@contextlib.contextmanager
+def _quiet_yaml_warnings():
+	"""
+	Suppress the ruamel warning for reused anchors while loading an editor
+	buffer. A document being edited is reparsed on every change, so the
+	warning would repeat on each keystroke and it says nothing the
+	diagnostics do not already show.
+	"""
+	from ruamel.yaml.error import ReusedAnchorWarning
+	with warnings.catch_warnings():
+		warnings.simplefilter('ignore', category=ReusedAnchorWarning)
+		yield
+
 ### CLI
 
 def get_truss_target(target):
@@ -82,32 +98,40 @@ def get_truss_target(target):
 		else:
 			raise Exception(f'path {target} does not exist')
 	elif isinstance(target,str):
-		import_s = '.'.join(target.split('.')[:-1])
-		import_base_s = target.split('.')[-1]
-		# in this case we might have something like 'module.schema.Base' in
-		#   which case we can import it directly
+		# an import string such as 'package.models.Base' names a module and an
+		#   attribute in that module
+		module_name, _, attr = target.rpartition('.')
+		if not module_name:
+			raise ValueError(
+				f'target {target!r} must be a path to a .py file or an import '
+				f'string of the form package.module.Base')
 		try:
-			module = importlib.import_module(import_s)
-		except Exception:
-			# when testing we sometimes need the current directory to import
-			#   the target module
-			sys.path.insert(0,'')
-			module = importlib.import_module(target)
-		base = getattr(module,import_base_s)
-		return base
+			module = importlib.import_module(module_name)
+		except ImportError as exc:
+			raise ImportError(
+				f'cannot import {module_name!r} for target {target!r}: '
+				f'{exc}') from exc
+		try:
+			return getattr(module,attr)
+		except AttributeError:
+			raise ImportError(
+				f'module {module_name!r} has no attribute {attr!r} for '
+				f'target {target!r}') from None
 	else:
-		raise AssertionError(f'cannot understand target type: {target}')
+		raise TypeError(f'cannot understand target type: {target!r}')
 
-def lsp_start(*,target_ask,extras=(),filename=None,debug_mode=False,
+def lsp_start(*,target_ask,extras=(),debug_mode=False,
 		report_schema_keys=report_schema_keys_default):
+	"""
+	Build the language server for a schema target and serve it over stdio
+	until the client disconnects. Use lsp_validate to check a single file from
+	the command line instead.
+	"""
 	make_server(debug_mode=debug_mode,target=target_ask,extras=extras,
 		report_schema_keys=report_schema_keys)
 	if debug_mode:
 		logger.setLevel(logging.DEBUG)
-	if filename is None:
-		server.start_io()
-	else:
-		server.parse(TextDocument(uri=filename))
+	server.start_io()
 
 def lsp_validate(*,target,filename,debug_mode=False):
 	"""
@@ -433,7 +457,7 @@ class LSPState:
 			text_out = '\n'.join(lines) + '\n'
 			extra_index[key]['template'] = text_out
 		self.index.update(extra_index)
-		extra_schema = getattr(base, '_schema', None)
+		extra_schema = schema_for(base, default=None)
 		if extra_schema is not None:
 			self.extra_schemas.append(extra_schema)
 
@@ -442,7 +466,7 @@ class LSPState:
 		"""
 		Return the Schema object attached to the Base, or None.
 		"""
-		return getattr(self.base, '_schema', None)
+		return schema_for(self.base, default=None)
 
 	@property
 	def all_schemas(self):
@@ -525,20 +549,27 @@ class LSPState:
 		self._artifact_drift_cache = (mtime, message)
 		return message
 
-	def _hooked_schemas(self, document, hook_attr):
+	def _hooked_schemas(self, document, hook_name):
 		"""
-		Return schemas whose tag appears in the first line of the document and
-		that have both a raw_parser and the named hook.
+		Return schemas whose tag appears in the header line of the document and
+		that have both a raw_parser and the named hook. The header line is the
+		first line that is not blank and not a comment, so a leading comment
+		does not disable the hooks. hook_name is one of Schema.HOOK_NAMES.
 		"""
-		first_line = document.lines[0] if document.lines else ''
+		first_line = ''
+		for line in document.lines:
+			stripped = line.strip()
+			if stripped and not stripped.startswith('#'):
+				first_line = line
+				break
 		# match tags as whole whitespace-delimited tokens rather than as
 		#   substrings, otherwise a schema tag that is a prefix of another
 		#   tag activates on the wrong document (e.g. !food matches the
 		#   !foodlog header and runs the nutrition hooks on the food log)
 		first_tokens = set(first_line.split())
 		return [s for s in self.all_schemas
-			if s._raw_parser
-			and getattr(s, hook_attr, None)
+			if s.hook('raw_parser')
+			and s.hook(hook_name)
 			and any(t.split()[0] in first_tokens
 				for t in s.yaml_custom_tags)]
 
@@ -548,7 +579,7 @@ class LSPState:
 		results for use by hover and diagnostic hooks.
 		"""
 		for schema in self.all_schemas:
-			for name, func in schema._data_providers.items():
+			for name, func in schema.data_providers.items():
 				try:
 					self.provider_data[name] = func()
 				except Exception as exc:
@@ -561,11 +592,11 @@ class LSPState:
 		"""
 		# index the tables
 		self.tables = self.base.metadata.tables
-		# dereference the weakref here
 		self.index = {}
-		# note, previously: self.base.__refs__[type(self.base)]
 		for name,item in self.base.get_tables(include_document=True).items():
-			# dereference the weakref here
+			# build an empty instance so the YAML dump below produces a
+			#   template listing every field for the completion snippet. this
+			#   instance is never added to a session
 			obj = item()
 			key = obj.__tablename__
 			# save the class object
@@ -625,7 +656,9 @@ class LSPState:
 		# dev: set a file which can be useful for dumping the data during
 		#   development or debugging, to inspect the database
 		if self.debug_mode:
-			self.db_debug_fn = 'out.db'
+			import tempfile
+			self.db_debug_fn = os.path.join(
+				tempfile.gettempdir(), 'truss-lsp-debug.db')
 			if os.path.isfile(self.db_debug_fn):
 				os.remove(self.db_debug_fn)
 			self.engine = create_engine(
@@ -646,10 +679,12 @@ class LSPState:
 		# after adding this feature, we have to catch different exceptions
 		#   during the audit_database and update_database steps and convey them
 		#   to the LSP so they show up in the editor
+		# listen on this engine instance rather than the Engine class so the
+		#   listener is disposed with the engine instead of accumulating on
+		#   every rebuild
 		from sqlalchemy import event
-		from sqlalchemy.engine import Engine
 		from sqlite3 import Connection as SQLite3Connection
-		@event.listens_for(Engine, "connect")
+		@event.listens_for(self.engine, "connect")
 		def _set_sqlite_pragma(dbapi_connection, _connection_record):
 			if isinstance(dbapi_connection, SQLite3Connection):
 				cursor = dbapi_connection.cursor()
@@ -853,8 +888,17 @@ class PullDiagnosticServer(LanguageServer):
 		for extra in extras:
 			self.state.add_extra_target(extra)
 		self.state._load_data_providers()
-		self.data_raw = None
+		# the raw tree of each parsed document keyed by uri, read by the
+		#   completion and definition handlers for the document they serve
+		self.data_raw_by_uri = {}
 		logger.debug('building PullDiagnosticServer done')
+
+	def data_raw_for(self, uri):
+		"""
+		Return the last successfully parsed raw YAML tree for a document, or
+		None when the document has not parsed yet.
+		"""
+		return self.data_raw_by_uri.get(uri)
 
 	def report_server_error(
 		self, error: Exception,
@@ -880,15 +924,13 @@ class PullDiagnosticServer(LanguageServer):
 		_, previous = self.diagnostics.get(document.uri, (0, []))
 		diagnostics = []
 		try:
-			# note that we cannot assign to the state and still see these items
-			#   inside the completions function, perhaps due to the way the
-			#   document is parsed by the language server
-			self.data_raw = self.state.yaml_validator.load(
-				document.source)
+			with _quiet_yaml_warnings():
+				data_raw = self.state.yaml_validator.load(document.source)
 		except Exception as e:
 			logger.warning(f'failed to parse YAML with exception: {e}')
 			lines = document.lines
 			n_lines = len(lines)
+			last_len = len(lines[-1]) if lines else 0
 			diagnostics.append(
 				types.Diagnostic(
 					message=f'failed to parse YAML, exception: {e}',
@@ -897,14 +939,15 @@ class PullDiagnosticServer(LanguageServer):
 						start=types.Position(
 							line=0, character=0),
 						end=types.Position(
-							line=n_lines,character=len(lines[-1])-1))))
+							line=max(n_lines - 1, 0),
+							character=max(last_len - 1, 0)))))
 		else:
+			self.data_raw_by_uri[document.uri] = data_raw
 			# once we process the yaml, we send it to the validator
-			# previously validated the document as a list
 			diagnostics = self.parse_validate(
 				document=document,
 				diagnostics=diagnostics,
-				data_raw=self.data_raw,
+				data_raw=data_raw,
 				debug_mode=self.debug_mode)
 		diagnostics = self._run_diagnostic_hook(document, diagnostics)
 		# warn once, at the top of the file, when the generated JSON Schema no
@@ -946,9 +989,9 @@ class PullDiagnosticServer(LanguageServer):
 		per schema.
 		"""
 		hooked = self.state._hooked_schemas(
-			document, '_diagnostic_hook')
+			document, 'diagnostic_hook')
 		doc_hooked = self.state._hooked_schemas(
-			document, '_document_diagnostic_hook')
+			document, 'document_diagnostic_hook')
 		if not hooked and not doc_hooked:
 			return diagnostics
 		# schemas that need parsed lines for either hook type
@@ -960,11 +1003,11 @@ class PullDiagnosticServer(LanguageServer):
 			for sid, schema in all_schemas.items():
 				if sid not in need_parse:
 					continue
-				parsed = schema._raw_parser(line)
+				parsed = schema.hook('raw_parser')(line)
 				if parsed is None:
 					continue
 				if schema in hooked:
-					results = schema._diagnostic_hook(
+					results = schema.hook('diagnostic_hook')(
 						parsed, self.state.provider_data)
 					for item in (results or []):
 						diagnostics.append(
@@ -976,7 +1019,7 @@ class PullDiagnosticServer(LanguageServer):
 					all_parsed[sid].append(
 						(line_idx, parsed))
 		for schema in doc_hooked:
-			results = schema._document_diagnostic_hook(
+			results = schema.hook('document_diagnostic_hook')(
 				all_parsed[id(schema)],
 				self.state.provider_data)
 			for item in (results or []):
@@ -1023,8 +1066,8 @@ class PullDiagnosticServer(LanguageServer):
 		logger.debug('starting yaml_validator load')
 		with Session(self.state.engine,expire_on_commit=True) as session:
 			logger.debug(document.source)
-			data = self.state.yaml.load(
-				document.source)
+			with _quiet_yaml_warnings():
+				data = self.state.yaml.load(document.source)
 			logger.debug(data)
 			logger.debug('done loading YAML')
 
@@ -1253,11 +1296,11 @@ def hover_bare(
 	if line_idx >= len(doc.lines):
 		return None
 	line = doc.lines[line_idx]
-	for schema in ls.state._hooked_schemas(doc, '_hover_hook'):
-		parsed = schema._raw_parser(line)
+	for schema in ls.state._hooked_schemas(doc, 'hover_hook'):
+		parsed = schema.hook('raw_parser')(line)
 		if parsed is None:
 			continue
-		text = schema._hover_hook(parsed, ls.state.provider_data)
+		text = schema.hook('hover_hook')(parsed, ls.state.provider_data)
 		if text is None:
 			continue
 		return types.Hover(
@@ -1284,8 +1327,8 @@ def code_action_bare(
 		return []
 	actions = []
 	for schema in ls.state._hooked_schemas(
-			doc, '_code_action_hook'):
-		results = schema._code_action_hook(
+			doc, 'code_action_hook'):
+		results = schema.hook('code_action_hook')(
 			line_idx, doc.lines, ls.state.provider_data)
 		for item in (results or []):
 			edits = []
@@ -1374,10 +1417,11 @@ def completions_bare(  # noqa: C901
 		if field_name.isidentifier():
 			logger.debug(f'value completions: field_name={field_name}')
 			# find the parent table from the structured YAML data
+			data_raw = ls.data_raw_for(document.uri)
 			parent_tag = None
-			if ls.data_raw is not None:
+			if data_raw is not None:
 				parent_tag = _find_parent_table(
-					ls.data_raw, params.position.line)
+					data_raw, params.position.line)
 			logger.debug(f'value completions: parent_tag={parent_tag}')
 			if parent_tag and parent_tag in ls.state.index:
 				cls = ls.state.index[parent_tag]['cls']
@@ -1396,7 +1440,7 @@ def completions_bare(  # noqa: C901
 						if nk is not None:
 							# collect natural key values from the raw data
 							values = _collect_values(
-								ls.data_raw, target_table, nk)
+								data_raw, target_table, nk)
 							seen = set()
 							items = []
 							for val in values:
@@ -1435,10 +1479,11 @@ def definition_bare(
 	if not key_name.isidentifier():
 		return None
 	# find which table this key belongs to
+	data_raw = ls.data_raw_for(document.uri)
 	parent_tag = None
-	if ls.data_raw is not None:
+	if data_raw is not None:
 		parent_tag = _find_parent_table(
-			ls.data_raw, params.position.line)
+			data_raw, params.position.line)
 	if not parent_tag:
 		# standalone flat schema: use the single table if there is one
 		tables = [k for k in ls.state.index
@@ -1448,11 +1493,11 @@ def definition_bare(
 	if not parent_tag or parent_tag not in ls.state.index:
 		return None
 	# find the blueprint class for this table
-	schema_obj = getattr(ls.state.base, '_schema', None)
+	schema_obj = schema_for(ls.state.base, default=None)
 	if schema_obj is None:
 		return None
 	blueprint = None
-	for bp_name, bp in schema_obj._blueprint_map.items():
+	for bp_name, bp in schema_obj.blueprints.items():
 		bp_table = bp.__dict__.get(
 			'__tablename__', _snake_case(bp_name))
 		if bp_table == parent_tag:
@@ -1509,7 +1554,9 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(schema_json_fn, 'w') as fp:
 		fp.write(json.dumps(json_schema, indent='\t'))
 	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
-	project = subl_conf_def
+	# copy the template so repeated sandboxes in one process do not inherit
+	#   the previous schema's tags
+	project = copy.deepcopy(subl_conf_def)
 	# set the YAML tags
 	# all tables are marked as the mapping type
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [

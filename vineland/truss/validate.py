@@ -282,13 +282,13 @@ def known_tags_for(base):
 	schema's tags, otherwise tags contributed by those schemas are reported as
 	unrecognized. See LSPState.known_tags for that union.
 	"""
+	from vineland.truss.schema import schema_for
 	tables = base.get_tables(include_document=True)
 	known_tags = {f'!{name}' for name in tables.keys()}
 	# include custom tags registered via Schema.register_tag
-	schema = getattr(base, '_schema', None)
+	schema = schema_for(base, default=None)
 	if schema is not None:
-		known_tags.update(
-			tag for tag, _, _ in getattr(schema, '_custom_tags', []))
+		known_tags.update(tag for tag, _, _ in schema.custom_tags)
 	return known_tags
 
 def collect_tag_errors(raw, known_tags):

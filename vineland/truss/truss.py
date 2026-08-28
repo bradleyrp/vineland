@@ -42,9 +42,6 @@ from vineland import classprop
 #   human-authored architecture
 
 # default YAML instance for non-schema uses (config, settings)
-import warnings
-from ruamel.yaml.error import ReusedAnchorWarning
-warnings.filterwarnings('ignore', category=ReusedAnchorWarning)
 _default_yaml = YAML()
 
 def make_isolated_yaml():
@@ -82,9 +79,6 @@ def make_isolated_yaml():
 	y._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 	return y
 
-# back-compat alias for the former private name
-_make_isolated_yaml = make_isolated_yaml
-
 def get_yaml(base=None):
 	"""
 	Return a YAML instance. When a truss base is provided, return the per-schema
@@ -104,7 +98,6 @@ def get_yaml(base=None):
 		return y
 	return _default_yaml
 
-logging.basicConfig()
 logger = logging.getLogger(__name__)
 logger_ser = logging.getLogger('serializer')
 

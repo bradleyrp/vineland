@@ -127,8 +127,8 @@ def test_raw_parser_comment():
 	assert parse_line('# a comment') is None
 
 def test_data_provider():
-	assert 'catalog' in schema._data_providers
-	data = schema._data_providers['catalog']()
+	assert 'catalog' in schema.data_providers
+	data = schema.data_providers['catalog']()
 	assert data == KNOWN_ITEMS
 
 def test_diagnostic_known():
@@ -187,15 +187,17 @@ def test_code_action_known():
 	assert result == []
 
 def test_schema_attrs():
-	assert schema._raw_parser is parse_line
-	assert schema._hover_hook is hover_entry
-	assert schema._diagnostic_hook is check_entry
-	assert schema._document_diagnostic_hook is check_totals
-	assert schema._code_action_hook is suggest_fix
+	hooks = schema.hooks()
+	assert hooks['raw_parser'] is parse_line
+	assert hooks['hover_hook'] is hover_entry
+	assert hooks['diagnostic_hook'] is check_entry
+	assert hooks['document_diagnostic_hook'] is check_totals
+	assert hooks['code_action_hook'] is suggest_fix
+	assert schema.hook('hover_hook') is hover_entry
 
 def test_base_has_schema_ref():
-	assert hasattr(Base, '_schema')
-	assert Base._schema is schema  # pyright: ignore[reportAttributeAccessIssue]
+	from vineland.truss.schema import schema_for
+	assert schema_for(Base) is schema
 
 def test_tags():
 	assert '!inventory' in schema.tags

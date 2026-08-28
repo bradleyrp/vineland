@@ -6,7 +6,11 @@ from .truss import get_yaml
 from .schema import Unique
 from .schema import MaxLen
 from .schema import RefList
+from .schema import Desc
+from .schema import Now
 from .schema import TrussBase
+from .schema import Schema
+from .schema import schema_for
 from .schema import inspect_models
 from .schema import load_error
 from .db import TrussDB
@@ -23,7 +27,11 @@ __all__ = [
 	'Unique',
 	'MaxLen',
 	'RefList',
+	'Desc',
+	'Now',
 	'TrussBase',
+	'Schema',
+	'schema_for',
 	'inspect_models',
 	'load_error',
 	'TrussDB',
