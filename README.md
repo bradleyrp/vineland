@@ -50,7 +50,7 @@ make install                        # local venv with truss, lsp, and test
 make develop                        # adds the linters and type checkers
 ```
 
-Python 3.14 or later is required. The DSL reads class annotations lazily through PEP 649, which is what lets a table refer to a class defined later in the module without quoting.
+Python 3.14 or later is required. The DSL reads class annotations at finalization through the deferred evaluation of PEP 649. Relationship targets are written as quoted class names such as `list["Article"]`.
 
 ## Using vineland from another project
 
