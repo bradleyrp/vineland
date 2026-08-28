@@ -14,6 +14,13 @@ import importlib
 import logging
 from typing import TYPE_CHECKING
 
+# the version is written by setuptools_scm at install time from the nearest
+#   git tag. a checkout that was never installed has no _version module
+try:
+	from ._version import __version__
+except ImportError:
+	__version__ = '0.0.0+unknown'
+
 # features: interactive
 from .interact import interact
 from .interact import debugger_click
@@ -118,6 +125,7 @@ def __dir__():
 	return sorted(set(globals()) | set(_LAZY))
 
 __all__ = [
+	'__version__',
 	# features: interact
 	'interact',
 	'debugger_click',
