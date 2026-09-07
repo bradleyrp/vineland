@@ -578,7 +578,7 @@ class Schema:
 				elif base_type == dt.datetime:
 					col_args.append(DateTime(timezone=True))
 					if nullable:
-						col_kwargs['default'] = dt.datetime.utcnow
+						col_kwargs['default'] = lambda: dt.datetime.now(dt.UTC)
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type == dt.date:

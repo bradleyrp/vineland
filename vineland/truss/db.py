@@ -73,24 +73,31 @@ class TrussQuery:
 
 class TrussDB:
 	"""
-	Context manager that provides a high-level database interface over an
-	in-memory SQLite engine.
+	Context manager that provides a high-level database interface over a
+	SQLite engine. Supports both in-memory and persistent file-backed databases.
 	"""
 
-	def __init__(self, Base, root):
+	def __init__(self, Base, root=None, *, db_path=None):
 		self._Base = Base
 		# the root object that we add to the session under a TrussBase instance
 		self._root = root
-		self._config_fn = getattr(root, '_truss_config_fn', None)
+		self._config_fn = getattr(root, '_truss_config_fn', None) \
+			if root is not None else None
+		self._db_path = db_path
 		self._engine = None
 		self._session: Session | None = None
 
 	def __enter__(self):
-		self._engine = create_engine('sqlite:///:memory:', echo=False)
+		if self._db_path is not None:
+			url = f'sqlite:///{self._db_path}'
+		else:
+			url = 'sqlite:///:memory:'
+		self._engine = create_engine(url, echo=False)
 		self._Base.metadata.create_all(self._engine)
 		self._session = Session(self._engine, expire_on_commit=False)
-		self._session.add(self._root)
-		self._session.commit()
+		if self._root is not None:
+			self._session.add(self._root)
+			self._session.commit()
 		return self
 
 	def __exit__(self, exc_type, _exc_val, exc_tb):
@@ -189,6 +196,21 @@ class TrussDB:
 					break
 			raise Exception(
 				f'integrity error in {source}{detail}: {e}') from None
+
+	@property
+	def session(self):
+		"""
+		Return the raw SQLAlchemy session for advanced queries.
+		"""
+		return self._session
+
+	def add_all(self, objects):
+		"""
+		Batch-insert a list of objects and commit.
+		"""
+		assert self._session is not None
+		self._session.add_all(objects)
+		self._session.commit()
 
 	def query(self, cls):
 		"""
