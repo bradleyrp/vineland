@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from oslo_concurrency.lockutils import external_lock
 import logging
 
-logging.basicConfig()
 logger = logging.getLogger(__name__)
 
 @contextmanager
@@ -32,9 +31,7 @@ def NamedTemporaryFile(
 	else:
 		dir_path = None
 
-	logger = logging.getLogger(__name__)
-	logging.basicConfig(level=logging.DEBUG)
-	logger.info(f"temporary path is {dir_path}")
+	logger.debug(f"temporary path is {dir_path}")
 
 	with StdNamedTemporaryFile(
 		mode=mode,
@@ -56,6 +53,10 @@ def NamedTemporaryFile(
 					pass
 
 class DataStore:
+	"""
+	Context manager that opens a file under an advisory lock so concurrent
+	writers do not interleave. Use it in place of open() for shared files.
+	"""
 
 	def __init__(self,path,mode='r',*,
 		lock_clear=True,verbose=False,timeout=5.0,
@@ -79,10 +80,8 @@ class DataStore:
 		self.verbose = verbose
 		self.log_level_prev = logger.level
 		if self.verbose:
-			self.log_level_prev = logger.level
 			logger.setLevel(logging.INFO)
-			logger.info(f'path_lock={self.path_lock}')
-		print(f'path_lock={self.path_lock}')
+		logger.info(f'path_lock={self.path_lock}')
 
 	def __enter__(self):
 		self.lock = external_lock(self.lock_name,lock_path=self.dn)
@@ -99,5 +98,5 @@ class DataStore:
 		if self.lock_clear and os.path.isfile(self.lock.path):
 			os.remove(self.lock.path)
 		if self.verbose:
-			logging.basicConfig(level=self.log_level_prev)
+			logger.setLevel(self.log_level_prev)
 		return False

@@ -5,10 +5,12 @@ import io
 import os
 import re
 import sys
+import copy
 import json
 import logging
 import warnings
 import importlib
+import contextlib
 from typing import Any
 from pathlib import Path
 from pygls.lsp.server import LanguageServer
@@ -21,30 +23,66 @@ from ruamel.yaml.comments import CommentedMap
 from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
-from vineland.truss.validate import CatalogYAML
-from vineland.truss.validate import collect_errors
+from vineland.truss.validate import validate_loaded
+from vineland.truss.validate import TagError
 from vineland.truss.settings import subl_conf_def
 from vineland.truss.settings import makefile_s
 from vineland.truss.settings import helix_languages_toml
 from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
+from vineland.truss.schema import _snake_case
+from vineland.truss.schema import schema_for
 from vineland import import_remote
+from vineland.utils import module_name_for_path
 import traceback
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
 	from pygls.server import ServerErrors
 
+# ATTRIBUTION: via anthropic claude code opus 4.6. the hooks integration,
+#   including hover_bare, code_action_bare, _run_diagnostic_hook,
+#   _hooked_schemas, _load_data_providers, and _make_diagnostic, was
+#   contributed by AI. the pull-diagnostic LSP server, completions, and
+#   definition features are human-authored
+
+_SEVERITY_MAP = {
+	'error': types.DiagnosticSeverity.Error,
+	'warning': types.DiagnosticSeverity.Warning,
+	'info': types.DiagnosticSeverity.Information,
+	'hint': types.DiagnosticSeverity.Hint,
+}
+
 ### SETTINGS
 
 debug_yaml_keys_annotation = False
 debug_database_dump = False
 dev_row_completions = False
-report_schema_keys = True
+# default for whether the server emits missing-key and invalid-key diagnostics.
+#   this is the per-server default, overridable via the constructor and the
+#   --no-schema-keys command line flag. when the editor also runs LSP-yaml
+#   against the generated JSON Schema, as in the Sublime setup, LSP-yaml reports
+#   these keys and the truss server should be told to stand down to avoid
+#   duplicate diagnostics. editors that run only the truss server, as in the
+#   neovim setup, must leave this on
+report_schema_keys_default = True
 
 ### GLOBALS
 
 logger = logging.getLogger(__name__)
+
+@contextlib.contextmanager
+def _quiet_yaml_warnings():
+	"""
+	Suppress the ruamel warning for reused anchors while loading an editor
+	buffer. A document being edited is reparsed on every change, so the
+	warning would repeat on each keystroke and it says nothing the
+	diagnostics do not already show.
+	"""
+	from ruamel.yaml.error import ReusedAnchorWarning
+	with warnings.catch_warnings():
+		warnings.simplefilter('ignore', category=ReusedAnchorWarning)
+		yield
 
 ### CLI
 
@@ -56,35 +94,46 @@ def get_truss_target(target):
 		target = Path(target).expanduser().absolute()
 	if isinstance(target,Path):
 		if target.exists():
-			module = import_remote(name='schema',path=target._str)
+			module = import_remote(
+				name=module_name_for_path(target),path=str(target))
 			return module.Base
 		else:
 			raise Exception(f'path {target} does not exist')
 	elif isinstance(target,str):
-		import_s = '.'.join(target.split('.')[:-1])
-		import_base_s = target.split('.')[-1]
-		# in this case we might have something like 'module.schema.Base' in
-		#   which case we can import it directly
+		# an import string such as 'package.models.Base' names a module and an
+		#   attribute in that module
+		module_name, _, attr = target.rpartition('.')
+		if not module_name:
+			raise ValueError(
+				f'target {target!r} must be a path to a .py file or an import '
+				f'string of the form package.module.Base')
 		try:
-			module = importlib.import_module(import_s)
-		except Exception:
-			# when testing we sometimes need the current directory to import
-			#   the target module
-			sys.path.insert(0,'')
-			module = importlib.import_module(target)
-		base = getattr(module,import_base_s)
-		return base
+			module = importlib.import_module(module_name)
+		except ImportError as exc:
+			raise ImportError(
+				f'cannot import {module_name!r} for target {target!r}: '
+				f'{exc}') from exc
+		try:
+			return getattr(module,attr)
+		except AttributeError:
+			raise ImportError(
+				f'module {module_name!r} has no attribute {attr!r} for '
+				f'target {target!r}') from None
 	else:
-		raise AssertionError(f'cannot understand target type: {target}')
+		raise TypeError(f'cannot understand target type: {target!r}')
 
-def lsp_start(*,target_ask,filename=None,debug_mode=False):
-	make_server(debug_mode=debug_mode,target=target_ask)
+def lsp_start(*,target_ask,extras=(),debug_mode=False,
+		report_schema_keys=report_schema_keys_default):
+	"""
+	Build the language server for a schema target and serve it over stdio
+	until the client disconnects. Use lsp_validate to check a single file from
+	the command line instead.
+	"""
+	make_server(debug_mode=debug_mode,target=target_ask,extras=extras,
+		report_schema_keys=report_schema_keys)
 	if debug_mode:
 		logger.setLevel(logging.DEBUG)
-	if filename is None:
-		server.start_io()
-	else:
-		server.parse(TextDocument(uri=filename))
+	server.start_io()
 
 def lsp_validate(*,target,filename,debug_mode=False):
 	"""
@@ -92,8 +141,7 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	Runs the same validation pipeline as the LSP server and prints diagnostics
 	to the terminal.
 	"""
-	from vineland.truss.validate import CatalogYAML
-	from vineland.truss.validate import collect_errors
+	from vineland.truss.validate import validate_document
 	from vineland.truss.validate import format_errors
 	state = LSPState(target=target,debug_mode=debug_mode)
 	if state.base is None:
@@ -102,17 +150,17 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	filename = Path(filename).expanduser().resolve()
 	with open(filename) as fp:
 		text = fp.read()
-	# step 1: parse the raw YAML
+	doc = MockLSPServerDocument(filename)
+	# step 1: parse and validate the document against the schema. the tag
+	#   universe spans the primary and any extra targets so a document tagged by
+	#   an extra schema is not reported as an unrecognized tag
 	try:
-		data_raw = state.yaml_validator.load(text)
+		catalog,errors = validate_document(
+			text,state.base,doc=doc,known_tags=state.known_tags)
 	except Exception as e:
 		print(f'failed to parse YAML: {e}')
 		return
-	data = state.yaml.load(text)
-	doc = MockLSPServerDocument(filename)
-	catalog = CatalogYAML(raw=data_raw,alt=data,doc=doc)
-	# step 2: schema validation (missing and extra keys)
-	errors = collect_errors(catalog,state.base)
+	# step 2: report schema errors (missing keys, invalid keys, bad tags)
 	if errors:
 		print(format_errors(errors))
 	# step 3: database validation (unique constraints, foreign keys)
@@ -317,9 +365,13 @@ class LSPState:
 		self.index = {}
 		self.coords2to1: Any = None
 		self.do_exist_check = False
+		self.extra_indexes = []
+		# additions for semantic hooks
+		self.extra_schemas = []
+		self.provider_data = {}
 		self.get_truss(self.target)
 		# quiet failure to protect the LSP server if we cannot load the Base
-		# without this protection, it spams the user with repetitive failures
+		#   without this protection. it spams the user with repetitive failures
 		if self.base is None:
 			return
 		self.get_engine()
@@ -350,17 +402,203 @@ class LSPState:
 		self.yaml = get_yaml(self.base)
 		self.yaml_validator = make_yaml_validator(self.base)
 
+	def add_extra_target(self, target):
+		"""
+		Load an additional schema target and merge its templates into the index.
+		Extracts templates for autocompletion without creating a document
+		wrapper, avoiding conflicts with the primary target.
+		"""
+		try:
+			base = get_truss_target(target)
+		except Exception as exc:
+			logger.critical(
+				f'quiet failure loading extra target {target}: {exc}')
+			return
+		base.__tables__  # noqa: B018
+		extra_index = {}
+		for name, cls in base.__tables__.items():
+			key = getattr(cls, '__tablename__', name)
+			if key == 'document':
+				continue
+			extra_index[key] = dict(cls=cls)
+			table = base.metadata.tables.get(key)
+			if table is None:
+				continue
+			cols = [c.name for c in table.columns
+				if c.name not in ('id', 'document_id')
+				and not c.foreign_keys]
+			fk_targets = getattr(cls, '_fk_targets', {})
+			if fk_targets:
+				fk_col_to_base = {
+					fk_col: base_name
+					for base_name, (fk_col, _)
+					in fk_targets.items()}
+				cols = [fk_col_to_base.get(c, c)
+					for c in cols]
+			lines = [f'- !{key}']
+			for col in cols:
+				lines.append(f'  {col}:')
+			for rel in cls.__mapper__.relationships:
+				if rel.direction.name != 'ONETOMANY':
+					continue
+				rel_table = rel.mapper.class_.__tablename__
+				if rel_table not in base.__tables__:
+					continue
+				lines.append(f'  {rel.key}:')
+				lines.append(f'  - !{rel_table}')
+				child_table = base.metadata.tables.get(
+					rel_table)
+				if child_table is not None:
+					child_cols = [
+						c.name for c in child_table.columns
+						if c.name not in (
+							'id', 'document_id')
+						and not c.foreign_keys]
+					for cc in child_cols:
+						lines.append(f'    {cc}:')
+			text_out = '\n'.join(lines) + '\n'
+			extra_index[key]['template'] = text_out
+		self.index.update(extra_index)
+		extra_schema = schema_for(base, default=None)
+		if extra_schema is not None:
+			self.extra_schemas.append(extra_schema)
+
+	@property
+	def schema(self):
+		"""
+		Return the Schema object attached to the Base, or None.
+		"""
+		return schema_for(self.base, default=None)
+
+	@property
+	def all_schemas(self):
+		"""
+		Return the primary schema plus any extra schemas that have hooks
+		registered.
+		"""
+		schemas = []
+		primary = self.schema
+		if primary is not None:
+			schemas.append(primary)
+		schemas.extend(self.extra_schemas)
+		return schemas
+
+	@property
+	def known_tags(self):
+		"""
+		Return the union of YAML tags recognized across every loaded schema.
+
+		The language server may load a primary schema plus extra targets, and a
+		document is often tagged by one of those extra schemas. Tag validation
+		must therefore span all of them, not just the primary base, otherwise a
+		document tagged by an extra schema reports a spurious unrecognized-tag
+		error. self.index already holds one entry per table across the primary
+		and every extra target, including the document wrapper, so it supplies
+		the table tags. Custom tags come from each schema directly.
+		"""
+		tags = {f'!{name}' for name in self.index}
+		for schema in self.all_schemas:
+			for tag in schema.yaml_custom_tags:
+				tags.add(tag.split()[0])
+		return tags
+
+	def schema_artifact_drift(self):
+		"""
+		Return a warning message when the generated .truss-schema.json next to
+		the schema file is out of date with the live schema, otherwise None.
+
+		The JSON Schema that LSP-yaml validates against is a static snapshot
+		generated from the schema, so editing the schema without regenerating it
+		leaves the editor validating against stale tags and keys with no other
+		signal. The live schema loaded by this server is the source of truth, so
+		comparing it against the on-disk artifact detects that drift. The result
+		is cached by the artifact's modification time so repeated parses do not
+		regenerate the schema, and so the warning clears once the artifact is
+		regenerated. Import-string targets and sandboxes without the artifact
+		are skipped.
+		"""
+		target = self.target
+		if not (isinstance(target, str) and target.endswith('.py')):
+			return None
+		schema_dir = os.path.dirname(
+			os.path.abspath(os.path.expanduser(target)))
+		artifact = os.path.join(schema_dir, '.truss-schema.json')
+		try:
+			mtime = os.path.getmtime(artifact)
+		except OSError:
+			return None
+		cache = getattr(self, '_artifact_drift_cache', None)
+		if cache is not None and cache[0] == mtime:
+			return cache[1]
+		message = None
+		try:
+			with open(artifact) as fp:
+				on_disk = json.load(fp)
+			from vineland.truss.jsonschema import generate_json_schema
+			current = generate_json_schema(
+				self.base, title=on_disk.get('title'))
+			if current != on_disk:
+				message = (
+					'.truss-schema.json is out of date with the schema; '
+					'regenerate the editor configuration with '
+					'"vv truss lsp sandbox" so tag and key validation stay '
+					'in sync')
+		except Exception:
+			# a drift check must never crash the server, so fall back to no
+			#   warning if the artifact cannot be read or the schema cannot be
+			#   regenerated for comparison
+			message = None
+		self._artifact_drift_cache = (mtime, message)
+		return message
+
+	def _hooked_schemas(self, document, hook_name):
+		"""
+		Return schemas whose tag appears in the header line of the document and
+		that have both a raw_parser and the named hook. The header line is the
+		first line that is not blank and not a comment, so a leading comment
+		does not disable the hooks. hook_name is one of Schema.HOOK_NAMES.
+		"""
+		first_line = ''
+		for line in document.lines:
+			stripped = line.strip()
+			if stripped and not stripped.startswith('#'):
+				first_line = line
+				break
+		# match tags as whole whitespace-delimited tokens rather than as
+		#   substrings, otherwise a schema tag that is a prefix of another
+		#   tag activates on the wrong document (e.g. !food matches the
+		#   !foodlog header and runs the nutrition hooks on the food log)
+		first_tokens = set(first_line.split())
+		return [s for s in self.all_schemas
+			if s.hook('raw_parser')
+			and s.hook(hook_name)
+			and any(t.split()[0] in first_tokens
+				for t in s.yaml_custom_tags)]
+
+	def _load_data_providers(self):
+		"""
+		Run registered data provider functions from all schemas and store
+		results for use by hover and diagnostic hooks.
+		"""
+		for schema in self.all_schemas:
+			for name, func in schema.data_providers.items():
+				try:
+					self.provider_data[name] = func()
+				except Exception as exc:
+					logger.warning(
+						f'data provider {name!r} failed: {exc}')
+
 	def get_tables(self):
 		"""
 		Unpack tables from the schema
 		"""
 		# index the tables
 		self.tables = self.base.metadata.tables
-		# dereference the weakref here
 		self.index = {}
-		# note, previously: self.base.__refs__[type(self.base)]
 		for name,item in self.base.get_tables(include_document=True).items():
-			# dereference the weakref here
+			# build an empty instance so the YAML dump below produces a
+			#   template listing every field for the completion snippet. this
+			#   instance is never added to a session
 			obj = item()
 			key = obj.__tablename__
 			# save the class object
@@ -398,6 +636,18 @@ class LSPState:
 			for base_name, (fk_col, _) in fk_targets.items():
 				text_out = text_out.replace(
 					f'  {fk_col}:', f'  {base_name}:')
+			template_fields = getattr(item, '__template_fields__', None)
+			if template_fields is not None:
+				allowed = set(template_fields)
+				filtered = []
+				for tl in text_out.split('\n'):
+					if tl.startswith('- !') or not tl.strip():
+						filtered.append(tl)
+						continue
+					field = tl.split(':')[0].strip()
+					if field in allowed:
+						filtered.append(tl)
+				text_out = '\n'.join(filtered)
 			self.index[key]['template'] = text_out
 
 	def get_engine(self):
@@ -408,7 +658,9 @@ class LSPState:
 		# dev: set a file which can be useful for dumping the data during
 		#   development or debugging, to inspect the database
 		if self.debug_mode:
-			self.db_debug_fn = 'out.db'
+			import tempfile
+			self.db_debug_fn = os.path.join(
+				tempfile.gettempdir(), 'truss-lsp-debug.db')
 			if os.path.isfile(self.db_debug_fn):
 				os.remove(self.db_debug_fn)
 			self.engine = create_engine(
@@ -429,10 +681,12 @@ class LSPState:
 		# after adding this feature, we have to catch different exceptions
 		#   during the audit_database and update_database steps and convey them
 		#   to the LSP so they show up in the editor
+		# listen on this engine instance rather than the Engine class so the
+		#   listener is disposed with the engine instead of accumulating on
+		#   every rebuild
 		from sqlalchemy import event
-		from sqlalchemy.engine import Engine
 		from sqlite3 import Connection as SQLite3Connection
-		@event.listens_for(Engine, "connect")
+		@event.listens_for(self.engine, "connect")
 		def _set_sqlite_pragma(dbapi_connection, _connection_record):
 			if isinstance(dbapi_connection, SQLite3Connection):
 				cursor = dbapi_connection.cursor()
@@ -566,7 +820,7 @@ class MockLSPServerDocument:
 		self.lines = text.splitlines()
 		self.version = None
 
-def make_server(target,**kwargs):
+def make_server(target,extras=(),**kwargs):
 	"""
 	Prepare the global `server` variable to decorate LSP utility functions.
 	"""
@@ -576,7 +830,10 @@ def make_server(target,**kwargs):
 	server = PullDiagnosticServer(
 		"diagnostic-server", "v1",
 		target=target,
-		debug_mode=kwargs.get('debug_mode',False),)
+		extras=extras,
+		debug_mode=kwargs.get('debug_mode',False),
+		report_schema_keys=kwargs.get(
+			'report_schema_keys',report_schema_keys_default),)
 	global did_open
 	global did_change
 	global document_diagnostic
@@ -602,19 +859,48 @@ def make_server(target,**kwargs):
 		types.TEXT_DOCUMENT_COMPLETION,
 		types.CompletionOptions(trigger_characters=['!', ':', ' ']),)(
 			completions_bare)
+	global definition
+	definition = server.feature(
+		types.TEXT_DOCUMENT_DEFINITION)(
+			definition_bare)
+	global hover
+	hover = server.feature(
+		types.TEXT_DOCUMENT_HOVER)(
+			hover_bare)
+	global code_action
+	code_action = server.feature(
+		types.TEXT_DOCUMENT_CODE_ACTION)(
+			code_action_bare)
 
 ### LSP PULL SERVER
 
 class PullDiagnosticServer(LanguageServer):
 
-	def __init__(self, *args, target=None, **kwargs):
+	def __init__(self, *args, target=None, extras=(), **kwargs):
 		logger.debug('building PullDiagnosticServer')
 		self.debug_mode = kwargs.pop('debug_mode',False)
+		# whether this server reports missing-key and invalid-key diagnostics.
+		#   turn off when an LSP-yaml peer already reports them to avoid
+		#   duplicates
+		self.report_schema_keys = kwargs.pop(
+			'report_schema_keys',report_schema_keys_default)
 		super().__init__(*args, **kwargs)
 		self.diagnostics = {}
 		self.state = LSPState(target=target,debug_mode=self.debug_mode)
-		self.data_raw = None
+		for extra in extras:
+			self.state.add_extra_target(extra)
+		self.state._load_data_providers()
+		# the raw tree of each parsed document keyed by uri, read by the
+		#   completion and definition handlers for the document they serve
+		self.data_raw_by_uri = {}
 		logger.debug('building PullDiagnosticServer done')
+
+	def data_raw_for(self, uri):
+		"""
+		Return the last successfully parsed raw YAML tree for a document, or
+		None when the document has not parsed yet.
+		"""
+		return self.data_raw_by_uri.get(uri)
 
 	def report_server_error(
 		self, error: Exception,
@@ -640,15 +926,13 @@ class PullDiagnosticServer(LanguageServer):
 		_, previous = self.diagnostics.get(document.uri, (0, []))
 		diagnostics = []
 		try:
-			# note that we cannot assign to the state and still see these items
-			#   inside the completions function, perhaps due to the way the
-			#   document is parsed by the language server
-			self.data_raw = self.state.yaml_validator.load(
-				document.source)
+			with _quiet_yaml_warnings():
+				data_raw = self.state.yaml_validator.load(document.source)
 		except Exception as e:
 			logger.warning(f'failed to parse YAML with exception: {e}')
 			lines = document.lines
 			n_lines = len(lines)
+			last_len = len(lines[-1]) if lines else 0
 			diagnostics.append(
 				types.Diagnostic(
 					message=f'failed to parse YAML, exception: {e}',
@@ -657,17 +941,99 @@ class PullDiagnosticServer(LanguageServer):
 						start=types.Position(
 							line=0, character=0),
 						end=types.Position(
-							line=n_lines,character=len(lines[-1])-1))))
+							line=max(n_lines - 1, 0),
+							character=max(last_len - 1, 0)))))
 		else:
+			self.data_raw_by_uri[document.uri] = data_raw
 			# once we process the yaml, we send it to the validator
-			# previously validated the document as a list
 			diagnostics = self.parse_validate(
 				document=document,
 				diagnostics=diagnostics,
-				data_raw=self.data_raw,
+				data_raw=data_raw,
 				debug_mode=self.debug_mode)
+		diagnostics = self._run_diagnostic_hook(document, diagnostics)
+		# warn once, at the top of the file, when the generated JSON Schema no
+		#   longer matches the live schema, since a stale artifact silently
+		#   validates against out-of-date tags and keys
+		drift = self.state.schema_artifact_drift()
+		if drift:
+			diagnostics = [types.Diagnostic(
+				message=drift,
+				severity=types.DiagnosticSeverity.Warning,
+				range=types.Range(
+					start=types.Position(line=0, character=0),
+					end=types.Position(line=0, character=0)))] + diagnostics
 		if previous != diagnostics:
 			self.diagnostics[document.uri] = (document.version, diagnostics)
+		return diagnostics
+
+	def _make_diagnostic(self, message, severity_str, line_idx,
+			line_text, default_severity='warning'):
+		"""
+		Build a types.Diagnostic from hook output fields.
+		"""
+		severity = _SEVERITY_MAP.get(
+			severity_str or default_severity,
+			_SEVERITY_MAP[default_severity])
+		return types.Diagnostic(
+			message=message,
+			severity=severity,
+			range=types.Range(
+				start=types.Position(
+					line=line_idx, character=0),
+				end=types.Position(
+					line=line_idx,
+					character=len(line_text))))
+
+	def _run_diagnostic_hook(self, document, diagnostics):
+		"""
+		Run per-line and document-level diagnostic hooks, parsing each line once
+		per schema.
+		"""
+		hooked = self.state._hooked_schemas(
+			document, 'diagnostic_hook')
+		doc_hooked = self.state._hooked_schemas(
+			document, 'document_diagnostic_hook')
+		if not hooked and not doc_hooked:
+			return diagnostics
+		# schemas that need parsed lines for either hook type
+		need_parse = set(id(s) for s in hooked) | set(
+			id(s) for s in doc_hooked)
+		all_schemas = {id(s): s for s in hooked + doc_hooked}
+		all_parsed = {id(s): [] for s in doc_hooked}
+		for line_idx, line in enumerate(document.lines):
+			for sid, schema in all_schemas.items():
+				if sid not in need_parse:
+					continue
+				parsed = schema.hook('raw_parser')(line)
+				if parsed is None:
+					continue
+				if schema in hooked:
+					results = schema.hook('diagnostic_hook')(
+						parsed, self.state.provider_data)
+					for item in (results or []):
+						diagnostics.append(
+							self._make_diagnostic(
+								item['message'],
+								item.get('severity'),
+								line_idx, line))
+				if sid in all_parsed:
+					all_parsed[sid].append(
+						(line_idx, parsed))
+		for schema in doc_hooked:
+			results = schema.hook('document_diagnostic_hook')(
+				all_parsed[id(schema)],
+				self.state.provider_data)
+			for item in (results or []):
+				li = item.get('line', 0)
+				line_text = (document.lines[li]
+					if li < len(document.lines) else '')
+				diagnostics.append(
+					self._make_diagnostic(
+						item['message'],
+						item.get('severity'),
+						li, line_text,
+						default_severity='hint'))
 		return diagnostics
 
 	def parse_validate(  # noqa: C901
@@ -702,36 +1068,58 @@ class PullDiagnosticServer(LanguageServer):
 		logger.debug('starting yaml_validator load')
 		with Session(self.state.engine,expire_on_commit=True) as session:
 			logger.debug(document.source)
-			data = self.state.yaml.load(
-				document.source)
+			with _quiet_yaml_warnings():
+				data = self.state.yaml.load(document.source)
 			logger.debug(data)
 			logger.debug('done loading YAML')
 
-		# build an index or special catalog of the document
-		catalog_y = CatalogYAML(raw=data_raw,alt=data,doc=document)
-
-		# STEP 1: check the schema by checking for missing or extra keys
-		#   uses the shared validation logic from validate.py
-		errs = collect_errors(catalog_y,self.state.base)
+		# STEP 1: build the catalog and collect schema errors using the shared
+		#   validation entry point, so the server, the command line validator,
+		#   and truss_load all check documents the same way. the tag universe is
+		#   the union across the primary and every extra target, so a document
+		#   tagged by an extra schema is not reported as an unrecognized tag
+		catalog_y,errs = validate_loaded(
+			self.state.base,data_raw,data,doc=document,
+			known_tags=self.state.known_tags)
 		reported_ids = set()
 		for err in errs:
+			# report unrecognized tags, which have no corresponding model
+			#   class and therefore carry no missing or extra key information
+			if isinstance(err, TagError):
+				# the tagged node was not constructed into an object, so its
+				#   position comes from the raw tree via the shared helper
+				#   rather than a separate inline lookup
+				ii,jj,kk,ll = catalog_y.get_item_pos(err.path)
+				diagnostics.append(
+					types.Diagnostic(
+						message=(
+							f'unrecognized tag "{err.tag}" has no '
+							f'corresponding model class; available tags: '
+							f'{", ".join(err.known_tags)}'),
+						severity=types.DiagnosticSeverity.Error,
+						range=types.Range(
+							start=types.Position(
+								line=ii,character=jj),
+							end=types.Position(
+								line=kk,character=ll))))
+				continue
 			# skip if we already reported this placeholder object
-			exc = err.get('exception')
+			exc = err.exception
 			if exc:
 				obj_id = id(exc.get('data'))
 				if obj_id in reported_ids:
 					continue
 				reported_ids.add(obj_id)
-			path = err['path']
-			keys_miss = err['missing']
-			keys_extra = err['extra']
+			path = err.path
+			keys_miss = err.missing
+			keys_extra = err.extra
 			logger.debug(dict(
 				keys_miss=keys_miss,
 				keys_extra=keys_extra,))
 			# report missing and invalid key errors only when
 			#   report_schema_keys is set; otherwise JSON Schema handles
 			#   these via LSP-yaml with better messages
-			if report_schema_keys and keys_miss:
+			if self.report_schema_keys and keys_miss:
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
@@ -746,7 +1134,7 @@ class PullDiagnosticServer(LanguageServer):
 							end=types.Position(
 								line=kk,
 								character=ll))))
-			if report_schema_keys and keys_extra:
+			if self.report_schema_keys and keys_extra:
 				for k in sorted(keys_extra):
 					try:
 						kl,kc = catalog_y.get_item_key_pos(path,k)[:2]
@@ -765,13 +1153,14 @@ class PullDiagnosticServer(LanguageServer):
 								end=types.Position(
 									line=kl,
 									character=len(line_text.rstrip('\n'))))))
-			# skip cascade errors where the only problem is a nested
-			#   placeholder; the child's error already covers it
+			# skip cascade errors where the only problem is an un-constructed
+			#   child; that child reports its own error. this is detected from
+			#   the construction data rather than the exception text so it does
+			#   not break when SQLAlchemy or ruamel change their error wording
 			if not keys_miss and not keys_extra:
-				msg = str(err['exception']['exception'])
-				if 'YAMLAlchemyPlaceHolder' in msg or \
-					'_sa_instance_state' in msg:
+				if err.is_cascade:
 					continue
+				msg = str(err.exception['exception'])
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
@@ -897,6 +1286,72 @@ def workspace_diagnostic_bare(
 	"""
 	return types.WorkspaceDiagnosticReport(items=[])
 
+def hover_bare(
+	ls: PullDiagnosticServer,
+	params: types.HoverParams):
+	"""
+	Provide hover information for raw entry strings. Tries each schema's
+	raw_parser and hover_hook until one matches.
+	"""
+	doc = ls.workspace.get_text_document(params.text_document.uri)
+	line_idx = params.position.line
+	if line_idx >= len(doc.lines):
+		return None
+	line = doc.lines[line_idx]
+	for schema in ls.state._hooked_schemas(doc, 'hover_hook'):
+		parsed = schema.hook('raw_parser')(line)
+		if parsed is None:
+			continue
+		text = schema.hook('hover_hook')(parsed, ls.state.provider_data)
+		if text is None:
+			continue
+		return types.Hover(
+			contents=types.MarkupContent(
+				kind=types.MarkupKind.Markdown,
+				value=text),
+			range=types.Range(
+				start=types.Position(line=line_idx, character=0),
+				end=types.Position(
+					line=line_idx, character=len(line))))
+	return None
+
+def code_action_bare(
+	ls: PullDiagnosticServer,
+	params: types.CodeActionParams):
+	"""
+	Provide code actions from schema hooks. Each hook receives the cursor line
+	index, the document lines, and provider data, and returns actions with text
+	edits.
+	"""
+	doc = ls.workspace.get_text_document(params.text_document.uri)
+	line_idx = params.range.start.line
+	if not doc.lines:
+		return []
+	actions = []
+	for schema in ls.state._hooked_schemas(
+			doc, 'code_action_hook'):
+		results = schema.hook('code_action_hook')(
+			line_idx, doc.lines, ls.state.provider_data)
+		for item in (results or []):
+			edits = []
+			for edit in item.get('edits', []):
+				edits.append(types.TextEdit(
+					range=types.Range(
+						start=types.Position(
+							line=edit['start_line'],
+							character=0),
+						end=types.Position(
+							line=edit['end_line'],
+							character=0)),
+					new_text=edit['text']))
+			actions.append(types.CodeAction(
+				title=item['title'],
+				kind=types.CodeActionKind.QuickFix,
+				edit=types.WorkspaceEdit(
+					changes={
+						params.text_document.uri: edits})))
+	return actions
+
 def completions_bare(  # noqa: C901
 	ls: PullDiagnosticServer,
 	params: types.CompletionParams):
@@ -964,10 +1419,11 @@ def completions_bare(  # noqa: C901
 		if field_name.isidentifier():
 			logger.debug(f'value completions: field_name={field_name}')
 			# find the parent table from the structured YAML data
+			data_raw = ls.data_raw_for(document.uri)
 			parent_tag = None
-			if ls.data_raw is not None:
+			if data_raw is not None:
 				parent_tag = _find_parent_table(
-					ls.data_raw, params.position.line)
+					data_raw, params.position.line)
 			logger.debug(f'value completions: parent_tag={parent_tag}')
 			if parent_tag and parent_tag in ls.state.index:
 				cls = ls.state.index[parent_tag]['cls']
@@ -986,7 +1442,7 @@ def completions_bare(  # noqa: C901
 						if nk is not None:
 							# collect natural key values from the raw data
 							values = _collect_values(
-								ls.data_raw, target_table, nk)
+								data_raw, target_table, nk)
 							seen = set()
 							items = []
 							for val in values:
@@ -1008,6 +1464,73 @@ def completions_bare(  # noqa: C901
 							return items
 	return []
 
+def definition_bare(
+	ls: PullDiagnosticServer,
+	params: types.DefinitionParams):
+	"""
+	Jump from a YAML key to its definition in the Python schema source.
+	"""
+	import inspect
+	document = ls.workspace.get_text_document(params.text_document.uri)
+	current_line = document.lines[params.position.line].rstrip('\n')
+	stripped = current_line.strip()
+	# extract the key name from a line like "  roaster: value"
+	if ':' not in stripped or stripped.startswith('-'):
+		return None
+	key_name = stripped.split(':')[0].strip()
+	if not key_name.isidentifier():
+		return None
+	# find which table this key belongs to
+	data_raw = ls.data_raw_for(document.uri)
+	parent_tag = None
+	if data_raw is not None:
+		parent_tag = _find_parent_table(
+			data_raw, params.position.line)
+	if not parent_tag:
+		# standalone flat schema: use the single table if there is one
+		tables = [k for k in ls.state.index
+			if k != 'document']
+		if len(tables) == 1:
+			parent_tag = tables[0]
+	if not parent_tag or parent_tag not in ls.state.index:
+		return None
+	# find the blueprint class for this table
+	schema_obj = schema_for(ls.state.base, default=None)
+	if schema_obj is None:
+		return None
+	blueprint = None
+	for bp_name, bp in schema_obj.blueprints.items():
+		bp_table = bp.__dict__.get(
+			'__tablename__', _snake_case(bp_name))
+		if bp_table == parent_tag:
+			blueprint = bp
+			break
+	if blueprint is None:
+		return None
+	# find the source line for this field
+	try:
+		source_file = inspect.getfile(blueprint)
+		source_lines, start_line = inspect.getsourcelines(blueprint)
+	except (TypeError, OSError):
+		return None
+	target_line = None
+	for i, line in enumerate(source_lines):
+		# match "field_name:" or "field_name =" at class body indent
+		line_stripped = line.strip()
+		if (line_stripped.startswith(f'{key_name}:')
+			or line_stripped.startswith(f'{key_name} :')):
+			target_line = start_line + i - 1
+			break
+	if target_line is None:
+		return None
+	return types.Location(
+		uri=Path(source_file).as_uri(),
+		range=types.Range(
+			start=types.Position(
+				line=target_line, character=0),
+			end=types.Position(
+				line=target_line, character=0)))
+
 ### SANDBOX
 
 def make_sandbox(*,path,config=None,schema_file='schema.py'):
@@ -1020,7 +1543,8 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
 		raise Exception(f'cannot find {path_script}')
-	mod = import_remote(name='schema',path=path_script)
+	mod = import_remote(
+		name=module_name_for_path(path_script),path=path_script)
 	Base = mod.Base
 	# finalize the document so join table classes are created and registered
 	#   in __tables__ before we enumerate YAML tags
@@ -1033,7 +1557,9 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(schema_json_fn, 'w') as fp:
 		fp.write(json.dumps(json_schema, indent='\t'))
 	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
-	project = subl_conf_def
+	# copy the template so repeated sandboxes in one process do not inherit
+	#   the previous schema's tags
+	project = copy.deepcopy(subl_conf_def)
 	# set the YAML tags
 	# all tables are marked as the mapping type
 	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [
@@ -1046,8 +1572,12 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	# use a relative path for the schema target so the directory is
 	#   relocatable without editing the sublime-project file
 	schema_rel = os.path.join('.',schema_file)
+	# LSP-yaml reports missing and invalid keys via the JSON Schema in this
+	#   project, so truss-lsp stands down on those to avoid duplicate
+	#   diagnostics. the manual-test command below keeps them since it runs
+	#   truss-lsp on its own
 	project['settings']['LSP']['custom-lsp']['command'] = [
-		vv_abs,"truss","lsp","start","-t",schema_rel]
+		vv_abs,"truss","lsp","start","--no-schema-keys","-t",schema_rel]
 	cmd = ' '.join([vv_abs, 'truss', 'lsp', 'start', '-t', schema_rel])
 	with open(project_fn_abs,'w') as fp:
 		fp.write(json.dumps(project,indent='\t'))
@@ -1064,6 +1594,7 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	with open(os.path.join(path,'nvim-lsp.lua'),'w') as fp:
 		fp.write(nvim_init_lua.format(
 			vv_abs=vv_abs,schema_rel=schema_rel,
+			schema_rel_bare=schema_file,
 			custom_tags_lua=custom_tags_lua))
 	with open(os.path.join(path,'makefile'),'w') as fp:
 		fp.write(makefile_s)

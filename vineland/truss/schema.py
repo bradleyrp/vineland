@@ -27,11 +27,13 @@ Usage:
 #   tedious mapping automatically, in the style of sprawling FOSS projects like
 #   Django or Flask. see truss/README.md for more detail
 
+import re
 import json
 import os
 import sys
 import datetime as dt
 import typing
+from pathlib import PurePath
 from typing import Any
 from typing import List
 from typing import dataclass_transform
@@ -50,25 +52,22 @@ from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
 from sqlalchemy import String
 from sqlalchemy import Table
+from sqlalchemy import TypeDecorator
 from sqlalchemy import event
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import validates
 
-from vineland import datastore
 from vineland.truss.truss import get_yaml
-
+from vineland.truss.truss import make_isolated_yaml
 from vineland.truss.truss import truss_base
-from vineland.truss.validate import CatalogYAML
-from vineland.truss.validate import make_yaml_validator
-from vineland.truss.validate import collect_errors
 from vineland.truss.validate import format_errors
+from vineland.truss.validate import validate_document
+from vineland.truss.validate import known_tags_for
 
 import logging
-logging.basicConfig()
 logger = logging.getLogger(__name__)
-logger_ser = logging.getLogger('serializer')
 
 # marker types for column constraints
 
@@ -110,6 +109,33 @@ class Desc:
 	def __init__(self, text: str):
 		self.text = text
 
+class _NowMeta(type):
+	"""
+	Metaclass so Now can be used as a bare sentinel in Annotated.
+	"""
+	pass
+
+class Now(metaclass=_NowMeta):
+	"""
+	Marker: a datetime or date column that defaults to the current time in UTC
+	when a row is inserted without a value. Without this marker an optional
+	datetime column stores NULL.
+	"""
+	pass
+
+def _utcnow():
+	"""
+	Return an aware datetime for the Now marker default.
+	"""
+	return dt.datetime.now(dt.timezone.utc)
+
+# error text for annotation types the DSL cannot map to a column
+_UNSUPPORTED_TYPE_HINT = (
+	'supported column types are str, int, float, bool, datetime.datetime, '
+	'datetime.date, pathlib paths (stored as strings), list[str] (stored as '
+	'a JSON string), and any of these wrapped in Annotated or unioned with '
+	'None. relationships are written as "ClassName" or list["ClassName"]')
+
 # type mapping
 
 _TYPE_MAP = {
@@ -119,16 +145,54 @@ _TYPE_MAP = {
 	bool: Boolean,
 }
 
+class _CoercingDateTime(TypeDecorator):
+	"""
+	A DateTime column that coerces ISO-format strings into datetime objects on
+	the way to the database. YAML scalars are frequently loaded as strings, for
+	example when a timestamp is quoted, so coercing at the type boundary keeps
+	insertion working regardless of how the value was assigned. Coercion happens
+	for every path into the database and cannot be bypassed the way a per-class
+	validator can.
+	"""
+
+	impl = DateTime
+	cache_ok = True
+
+	def process_bind_param(self, value, dialect):
+		if isinstance(value, str):
+			try:
+				return dt.datetime.fromisoformat(value)
+			except ValueError:
+				# leave unparseable values untouched so the database raises a
+				#   clear error rather than this decorator swallowing it
+				return value
+		return value
+
+class _CoercingDate(TypeDecorator):
+	"""
+	A Date column that coerces ISO-format strings into date objects on the way
+	to the database. This mirrors _CoercingDateTime for plain dates.
+	"""
+
+	impl = Date
+	cache_ok = True
+
+	def process_bind_param(self, value, dialect):
+		if isinstance(value, str):
+			try:
+				return dt.date.fromisoformat(value)
+			except ValueError:
+				return value
+		return value
+
 def _snake_case(name: str) -> str:
 	"""
-	Convert CamelCase to snake_case.
+	Convert CamelCase to snake_case, keeping acronyms together so that
+	HTTPServer becomes http_server rather than h_t_t_p_server.
 	"""
-	out = []
-	for i, ch in enumerate(name):
-		if ch.isupper() and i > 0:
-			out.append('_')
-		out.append(ch.lower())
-	return ''.join(out)
+	name = re.sub(r'(.)([A-Z][a-z]+)', r'\1_\2', name)
+	name = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', name)
+	return name.lower()
 
 def _is_forward_ref(tp) -> bool:
 	"""
@@ -162,18 +226,36 @@ def _unwrap_optional(tp):
 def _resolve_annotation(ann):
 	"""
 	Parse an annotation into (base_type, markers).
-	Handles plain types, Annotated[type, ...], list["X"], and "ClassName".
-	Returns (base_type, list_of_markers).
+	Handles plain types, Annotated[type, ...], list["X"], "ClassName", and any
+	of these unioned with None on either side of Annotated, so both
+	Annotated[str, MaxLen(5)] | None and Annotated[str | None, MaxLen(5)]
+	carry their markers. When the outer annotation is optional the returned
+	base type is wrapped in Optional again so that nullability is preserved.
 	"""
 	markers = []
-	# unwrap Annotated
-	origin = get_origin(ann)
-	if origin is Annotated:
-		args = get_args(ann)
+	inner, is_optional = _unwrap_optional(ann)
+	if get_origin(inner) is Annotated:
+		args = get_args(inner)
 		base = args[0]
 		markers = list(args[1:])
-		return base, markers
-	return ann, markers
+	else:
+		base = inner
+	if is_optional:
+		base = typing.Optional[base]
+	return base, markers
+
+def _split_optional_ref(name: str):
+	"""
+	Reduce a quoted union such as "Author | None" to the class name, or return
+	the string unchanged when it names a single class.
+	"""
+	if '|' not in name:
+		return name
+	parts = [p.strip() for p in name.split('|')]
+	names = [p for p in parts if p != 'None']
+	if len(names) == 1:
+		return names[0]
+	return name
 
 def _classify_field(ann):
 	"""
@@ -184,31 +266,52 @@ def _classify_field(ann):
 	  ('rel_single', ref_name), "ClassName" or ForwardRef
 	"""
 	base, markers = _resolve_annotation(ann)
+	# relationships may be optional, so look through X | None for the
+	#   reference while keeping base intact for the column path
+	inner, _ = _unwrap_optional(base)
 
 	# check for list[X] (1-M or M-N)
-	origin = get_origin(base)
+	origin = get_origin(inner)
 	if origin is list:
-		args = get_args(base)
+		args = get_args(inner)
 		if args and _is_forward_ref(args[0]):
-			return ('rel_list', _get_ref_name(args[0]))
+			return ('rel_list', _split_optional_ref(_get_ref_name(args[0])))
 		# list[str] or other scalar list → column with JSON serialization
 		if args and not _is_forward_ref(args[0]):
 			return ('column', base, markers)
 
 	# check for forward reference (FK, many-to-one)
-	if _is_forward_ref(base):
-		return ('rel_single', _get_ref_name(base))
+	if _is_forward_ref(inner):
+		return ('rel_single', _split_optional_ref(_get_ref_name(inner)))
 
 	# otherwise it is a column
 	return ('column', base, markers)
 
 class Schema:
 	"""
-	Internal engine for generating SQLAlchemy models from blueprint classes.
+	Engine that generates SQLAlchemy models from blueprint classes and hosts
+	the semantic hooks the language server calls.
 
-	Used internally by _TrussBaseMeta to power the TrussBase DSL. Not part of
-	the public API.
+	There are two ways to feed it and both are public. Subclassing TrussBase
+	creates a Schema behind the scenes and registers each further subclass as a
+	table. Creating a Schema directly and decorating classes with @schema.table
+	then calling schema.base() does the same thing explicitly, which is useful
+	when the schema needs custom tags, hooks, or a table_order argument. Use
+	schema_for(base) to reach the Schema behind either kind of base.
+
+	The language server reads hooks through hooks(), data_providers, blueprints,
+	and custom_tags rather than the underscore attributes, so those names are
+	the stable contract.
 	"""
+
+	# hook slots in the order the language server consults them. each is
+	#   registered by the decorator of the same name and read back by hooks()
+	HOOK_NAMES = (
+		'raw_parser',
+		'diagnostic_hook',
+		'document_diagnostic_hook',
+		'hover_hook',
+		'code_action_hook',)
 
 	def __init__(self, *,
 		table_order: List[str] | None = None,
@@ -219,10 +322,16 @@ class Schema:
 		self._model_map: dict = {}
 		self._custom_tags: list[tuple[str, str, Any]] = []
 		self._finalized_base = None
+		# variables for semantic hooks
+		self._raw_parser = None
+		self._hover_hook = None
+		self._diagnostic_hook = None
+		self._document_diagnostic_hook = None
+		self._code_action_hook = None
+		self._data_providers: dict = {}
 		# each schema owns its own YAML instance so multiple schemas can
 		#   register independent tags without colliding
-		from vineland.truss.truss import _make_isolated_yaml
-		self._yaml = yaml if yaml is not None else _make_isolated_yaml()
+		self._yaml = yaml if yaml is not None else make_isolated_yaml()
 		# create a base class suitable for subclassing that lazily finalizes the
 		#   schema on first attribute access
 		schema_ref = self
@@ -239,6 +348,57 @@ class Schema:
 		if self._finalized_base is None:
 			self._finalized_base = self.base()
 		return self._finalized_base
+
+	def hooks(self):
+		"""
+		Return the registered hook callables keyed by the names in HOOK_NAMES.
+		A hook that was never registered maps to None. Callers that only need
+		one hook can use hook(name).
+		"""
+		return {name: getattr(self, f'_{name}') for name in self.HOOK_NAMES}
+
+	def hook(self, name):
+		"""
+		Return one registered hook callable by name, or None. Raises KeyError
+		for a name that is not in HOOK_NAMES.
+		"""
+		if name not in self.HOOK_NAMES:
+			raise KeyError(
+				f'unknown hook {name!r}, expected one of {self.HOOK_NAMES}')
+		return getattr(self, f'_{name}')
+
+	@property
+	def data_providers(self):
+		"""
+		Return a copy of the registered data providers keyed by name. Each value
+		is the zero-argument function registered with data_provider.
+		"""
+		return dict(self._data_providers)
+
+	@property
+	def blueprints(self):
+		"""
+		Return a copy of the blueprint classes keyed by class name, in the form
+		they were declared before finalization. The language server uses these
+		for go-to-definition and the JSON Schema generator for docstrings.
+		"""
+		return dict(self._blueprint_map)
+
+	@property
+	def custom_tags(self):
+		"""
+		Return the custom tags registered with register_tag as a list of
+		(tag, yaml_type, constructor) tuples.
+		"""
+		return list(self._custom_tags)
+
+	@property
+	def finalized(self):
+		"""
+		Return True once base() has generated the SQLAlchemy models. After this
+		point no further tables can be registered.
+		"""
+		return self._finalized_base is not None
 
 	@property
 	def tags(self):
@@ -267,10 +427,79 @@ class Schema:
 
 	def register_tag(self, tag: str, yaml_type: str = 'mapping',
 			constructor=None):
-		"""register a custom yaml tag with this schema."""
+		"""
+		Register a custom YAML tag with this schema. The yaml_type is the
+		LSP-yaml kind, one of mapping, sequence, or scalar. When a constructor
+		is given it is installed on the schema YAML instance at finalization,
+		or immediately if the schema is already finalized.
+		"""
 		if not tag.startswith('!'):
 			tag = f'!{tag}'
 		self._custom_tags.append((tag, yaml_type, constructor))
+		if constructor is not None and self._finalized_base is not None:
+			get_yaml(self._finalized_base).Constructor.add_constructor(
+				tag, constructor)
+
+	def raw_parser(self, func):
+		"""
+		Register a line parser that turns raw text into structured dicts. The
+		decorated function receives a single line string and returns a dict with
+		parsed fields, or None for lines that are not entries. This is the
+		foundation for the other hooks: diagnostic, hover, and code action hooks
+		all operate on the dicts this parser returns.
+		"""
+		self._raw_parser = func
+		return func
+
+	def hover_hook(self, func):
+		"""
+		Register a hover handler for parsed entries. The decorated function
+		receives (parsed_dict, providers_dict) and returns a markdown string to
+		display, or None to skip.
+		"""
+		self._hover_hook = func
+		return func
+
+	def diagnostic_hook(self, func):
+		"""
+		Register a per-line diagnostic hook. The decorated function receives
+		(parsed_dict, providers_dict) and returns a list of dicts with 'message'
+		and 'severity' keys. Severity values are 'error', 'warning', 'info', or
+		'hint'.
+		"""
+		self._diagnostic_hook = func
+		return func
+
+	def code_action_hook(self, func):
+		"""
+		Register a code action hook. The decorated function receives
+		(line_index, document_lines, providers_dict) and returns a list of dicts
+		with 'title' and 'edits' keys. Each edit has 'start_line', 'end_line',
+		and 'text'.
+		"""
+		self._code_action_hook = func
+		return func
+
+	def document_diagnostic_hook(self, func):
+		"""
+		Register a document-level diagnostic hook that sees all parsed entries
+		at once. The decorated function receives (all_parsed, providers_dict)
+		where all_parsed is a list of (line_index, parsed_dict) tuples, and
+		returns a list of dicts with 'message', 'severity', and 'line' keys.
+		"""
+		self._document_diagnostic_hook = func
+		return func
+
+	def data_provider(self, name):
+		"""
+		Register a named data provider. The decorated function takes no
+		arguments and returns data that hooks can reference by name via
+		providers_dict. Providers are loaded once at LSP startup.
+		"""
+		def decorator(func):
+			self._data_providers[name] = func
+			return func
+		return decorator
 
 	@dataclass_transform()
 	def table(self, cls):
@@ -281,6 +510,12 @@ class Schema:
 		"""
 		schema_ref = self
 		name = cls.__name__
+		if self._finalized_base is not None:
+			raise RuntimeError(
+				f'cannot register table {name} because the schema was already '
+				f'finalized. define every table before the first attribute '
+				f'access on the base, the first schema.base() call, or the '
+				f'first YAML load')
 		def _guard_new(cls, *args, **kwargs):
 			model = schema_ref._model_map.get(name)
 			if model is not None:
@@ -294,8 +529,12 @@ class Schema:
 
 	def base(self):  # noqa: C901
 		"""
-		Generate all SQLAlchemy models and return a truss-compatible Base.
+		Generate all SQLAlchemy models and return a truss-compatible Base. The
+		result is cached so repeated calls return the same base, and no further
+		tables can be registered afterward.
 		"""
+		if self._finalized_base is not None:
+			return self._finalized_base
 
 		# phase 1: create Base via truss_base with per-schema YAML instance
 		base_attrs = {}
@@ -551,11 +790,15 @@ class Schema:
 
 				# process markers
 				is_unique = False
+				is_now = False
 				max_len = None
 				for marker in markers:
 					if marker is Unique or (isinstance(marker, type) and
 						issubclass(marker, Unique)):
 						is_unique = True
+					elif marker is Now or (isinstance(marker, type) and
+						issubclass(marker, Now)):
+						is_now = True
 					elif isinstance(marker, MaxLen):
 						max_len = marker.length
 
@@ -576,13 +819,17 @@ class Schema:
 					attrs['__annotations__'][col_name] = Mapped[str]
 				# determine SQLAlchemy type
 				elif base_type == dt.datetime:
-					col_args.append(DateTime(timezone=True))
-					if nullable:
-						col_kwargs['default'] = lambda: dt.datetime.now(dt.UTC)
+					col_args.append(_CoercingDateTime(timezone=True))
+					# an optional datetime stores NULL unless the Now marker
+					#   asks for the insertion time
+					if is_now:
+						col_kwargs['default'] = _utcnow
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type == dt.date:
-					col_args.append(Date())
+					col_args.append(_CoercingDate())
+					if is_now:
+						col_kwargs['default'] = lambda: _utcnow().date()
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
 				elif base_type in _TYPE_MAP:
@@ -595,10 +842,19 @@ class Schema:
 						col_args.append(sa_type)
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
 					attrs['__annotations__'][col_name] = Mapped[base_type]
-				else:
-					col_args.append(String)
+				elif (isinstance(base_type, type) and
+					issubclass(base_type, PurePath)):
+					# filesystem paths are stored as strings. the attribute
+					#   holds whatever was assigned, so a value loaded from
+					#   YAML stays a string
+					col_args.append(String(max_len) if max_len else String)
 					attrs[col_name] = mapped_column(*col_args, **col_kwargs)
-					attrs['__annotations__'][col_name] = Mapped[base_type]
+					attrs['__annotations__'][col_name] = Mapped[str]
+				else:
+					raise TypeError(
+						f'cannot map field {bp.__name__}.{col_name} with '
+						f'annotation {base_type!r} to a column. '
+						f'{_UNSUPPORTED_TYPE_HINT}')
 
 			# FK columns for rel_single (many-to-one)
 			for field_name, ref_name in info['rel_singles'].items():
@@ -650,9 +906,11 @@ class Schema:
 			if unique_fields:
 				attrs['_unique_fields'] = unique_fields
 
-			# phase 6a: JSON validators for list[str] fields
+			# phase 6a: JSON validators for list[str] fields, including the
+			#   optional form list[str] | None
 			for col_name, (base_type, markers, has_default, default_val) \
 				in columns_to_add.items():
+				base_type, _ = _unwrap_optional(base_type)
 				is_list_str = (get_origin(base_type) is list and
 					get_args(base_type) and
 					get_args(base_type)[0] is str)
@@ -672,42 +930,19 @@ class Schema:
 					attrs[f'validates_{col_name}'] = \
 						_make_json_validator(col_name)
 
-			# phase 6b: datetime validators
-			for col_name, (base_type, markers, has_default, default_val) \
-				in columns_to_add.items():
-				if base_type == dt.datetime:
-					# create validator function
-					def _make_validator(name):
-						@validates(name)
-						def _validator(self, key, value):
-							try:
-								return dt.datetime.strptime(
-									value, '%Y-%m-%d %H:%M:%S')
-							except Exception:
-								return value
-						_validator.__name__ = f'validates_{name}'
-						return _validator
-					attrs[f'validates_{col_name}'] = _make_validator(col_name)
-				elif base_type == dt.date:
-					def _make_date_validator(name):
-						@validates(name)
-						def _validator(self, key, value):
-							try:
-								return dt.datetime.strptime(
-									value, '%Y-%m-%d').date()
-							except Exception:
-								return value
-						_validator.__name__ = f'validates_{name}'
-						return _validator
-					attrs[f'validates_{col_name}'] = \
-						_make_date_validator(col_name)
+			# datetime and date coercion is handled by the _CoercingDateTime and
+			#   _CoercingDate column types, so no per-column validators are
+			#   needed here. those types coerce ISO-format strings at the
+			#   database boundary and, unlike a validator, apply to optional
+			#   fields and cannot be bypassed
 
 			# copy user-defined methods and class attributes from the blueprint
 			#   this preserves @validates decorators, custom methods, and
 			#   overrides for auto-generated attributes like serialize_rules
 			for attr_name, val in list(bp.__dict__.items()):
 				if attr_name.startswith('__') and attr_name not in (
-						'__tablename__', '__init__'):
+						'__tablename__', '__init__',
+						'__template_fields__'):
 					continue
 				if attr_name in getattr(bp, '__annotations__', {}):
 					continue
@@ -897,7 +1132,9 @@ class Schema:
 			if constructor is not None:
 				y.Constructor.add_constructor(tag, constructor)
 
-		# phase 9: return Base
+		# phase 9: attach schema reference and return Base
+		Base._schema = self  # pyright: ignore[reportAttributeAccessIssue]
+		self._finalized_base = Base
 		return Base
 
 @dataclass_transform()
@@ -920,8 +1157,7 @@ class _TrussBaseMeta(type):
 			table_order = namespace.get('_table_order', [])
 			# create the YAML instance early so placeholder constructors
 			#   can be registered before finalization
-			from vineland.truss.truss import _make_isolated_yaml
-			cls._yaml = _make_isolated_yaml()
+			cls._yaml = make_isolated_yaml()
 			cls._schema = Schema(table_order=table_order, yaml=cls._yaml)
 			cls._real_base = None
 		else:
@@ -936,6 +1172,12 @@ class _TrussBaseMeta(type):
 					break
 			if root is None:
 				return
+			if root.__dict__.get('_real_base') is not None:
+				raise RuntimeError(
+					f'cannot define table {name} because {root.__name__} was '
+					f'already finalized. define every table before the first '
+					f'attribute access on the base or the first YAML load, and '
+					f'import all schema modules before using the base')
 			# detect parent blueprint for single-table inheritance
 			parent_blueprint = None
 			for b in bases:
@@ -991,7 +1233,6 @@ class TrussBase(metaclass=_TrussBaseMeta):
 	"""
 	Base class for the truss schema DSL.
 	Tables are registered by subclassing a TrussBase subclass.
-
 	Usage:
 		class Base(TrussBase):
 			pass
@@ -1000,6 +1241,30 @@ class TrussBase(metaclass=_TrussBaseMeta):
 			article: list["Article"]
 	"""
 	pass
+
+_MISSING: Any = object()
+
+def schema_for(base, default: Any = _MISSING) -> 'Schema | Any':
+	"""
+	Return the Schema behind a truss base. Accepts a TrussBase root, a base
+	returned by Schema.base(), or a finalized base. Raises TypeError when the
+	base carries no schema, for example one built with truss_base directly,
+	unless a default is supplied.
+	"""
+	schema = None
+	if isinstance(base, type):
+		schema = base.__dict__.get('_schema')
+		if schema is None:
+			real = base.__dict__.get('_real_base')
+			if real is not None:
+				schema = real.__dict__.get('_schema')
+	if schema is None:
+		if default is not _MISSING:
+			return default
+		raise TypeError(
+			f'{base!r} has no schema. expected a TrussBase subclass or a base '
+			f'returned by Schema.base()')
+	return schema
 
 def inspect_models(base):
 	"""
@@ -1024,31 +1289,57 @@ def inspect_models(base):
 		except Exception as e:
 			print(f'{cls.__name__} (table={tname}): INSPECT FAILED: {e}')
 
+def load_error(obj):
+	"""
+	Return a human-readable reason when a truss object failed to construct from
+	YAML, otherwise None.
+
+	An object that loaded cleanly carries no error. One that failed is a
+	YAMLAlchemyPlaceHolder holding an _exception_report with the original
+	construction exception. Use this to report why a document or settings file
+	could not be loaded without reaching into that private attribute.
+	"""
+	report = getattr(obj, '_exception_report', None)
+	if not report:
+		return None
+	exc = report.get('exception')
+	if exc is not None:
+		return str(exc)
+	return 'failed to construct from YAML'
+
+def _raise_validation_errors(errors):
+	"""
+	Raise a ValueError describing a list of ValidationError objects. In debug
+	mode, first log the formatted errors and re-raise the original construction
+	exception so that a full traceback is available.
+	"""
+	if os.environ.get('VINELAND_DEBUG'):
+		logger.error(format_errors(errors))
+		# re-raise the first original exception for a full traceback
+		for err in errors:
+			exc = getattr(err, 'exception', None)
+			if exc is not None and exc.get('exception') is not None:
+				raise exc['exception']
+	raise ValueError(format_errors(errors))
+
 def truss_load(filename,base,use_lock=False):
 	"""
 	Supervised loading of truss objects. Validates the loaded document against
 	the schema and raises with a formatted error message when there are missing
 	or invalid keys.
 	"""
-	opener = datastore if use_lock else open
-	y = get_yaml(base)
-	yaml_validator = make_yaml_validator(base)
+	if use_lock:
+		from vineland.datastore import DataStore
+		opener: Any = DataStore
+	else:
+		opener = open
 	with opener(filename) as fp:
 		text = fp.read()
-	data = y.load(text)
-	data_raw = yaml_validator.load(text)
-	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base,raw=data_raw)
+	catalog,errors = validate_document(
+		text,base,known_tags=known_tags_for(base))
 	if errors:
-		if os.environ.get('VINELAND_DEBUG'):
-			logger.error(format_errors(errors))
-			# re-raise the first original exception for a full traceback
-			for err in errors:
-				exc = err.get('exception', {}).get('exception')
-				if exc is not None:
-					raise exc
-		raise ValueError(format_errors(errors))
-	return data
+		_raise_validation_errors(errors)
+	return catalog.alt
 
 def truss_loads(text,base):
 	"""
@@ -1056,19 +1347,8 @@ def truss_loads(text,base):
 	document against the schema and raises with a formatted error message when
 	there are missing or invalid keys.
 	"""
-	y = get_yaml(base)
-	yaml_validator = make_yaml_validator(base)
-	data = y.load(text)
-	data_raw = yaml_validator.load(text)
-	catalog = CatalogYAML(raw=data_raw,alt=data)
-	errors = collect_errors(catalog,base,raw=data_raw)
+	catalog,errors = validate_document(
+		text,base,known_tags=known_tags_for(base))
 	if errors:
-		if os.environ.get('VINELAND_DEBUG'):
-			logger.error(format_errors(errors))
-			# re-raise the first original exception for a full traceback
-			for err in errors:
-				exc = err.get('exception', {}).get('exception')
-				if exc is not None:
-					raise exc
-		raise ValueError(format_errors(errors))
-	return data
+		_raise_validation_errors(errors)
+	return catalog.alt

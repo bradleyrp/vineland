@@ -19,6 +19,7 @@
 NAME = vineland
 CLI_HOOK = vv
 SHORTNAME = vl
+SHELL = /bin/bash
 # the project name is used in the config scripts and root module
 # the CLI hook is a command in pyproject.toml project.scripts
 CLI_HOOK_UPPER = $(shell echo $(CLI_HOOK) | tr "[:lower:]" "[:upper:]")
@@ -66,14 +67,15 @@ endef
 
 .PHONY: test
 test:
-	$(LOCAL_VENV)/bin/python -m unittest
+	$(LOCAL_VENV)/bin/python -m pytest vineland
 
 ### ENVIRONMENT
 
 .PHONY: install
 # use uv to link editable packages via tool.uv.sources in pyproject.toml
-# use EXTRAS=dev to install optional dependencies e.g. make install EXTRAS=dev
-EXTRAS ?=
+# the default installs every runtime extra. use EXTRAS=dev for the linters or
+#   EXTRAS= for the core helpers only, e.g. make install EXTRAS=
+EXTRAS ?= truss,lsp,test
 INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.sh
 	@if [ -x "$$(command -v uv)" ]; then \
@@ -107,9 +109,10 @@ $(LOCAL_VENV):
 		ans=$${ans:-N} ; \
 		if [ $${ans} = y ] || [ $${ans} = Y ]; then \
 			if [ -x "$$(command -v uv)" ]; then \
-				set -x; uv venv --python $(PYTHON_VERSION_MIN); \
+				set -x; uv venv \
+				--python $(PYTHON_VERSION_MIN) --prompt $(NAME); \
 			else \
-				set -x; python -m venv $(LOCAL_VENV); \
+				set -x; python -m venv --prompt $(NAME) $(LOCAL_VENV); \
 			fi ; \
 			set +x; echo "status: installed a local environment"; \
 		else \
@@ -137,11 +140,9 @@ cleanall:
 define AUTOCOMPLETE_HOOKS
 if [ -n "$$ZSH_VERSION" ]; then
   autoload -Uz compinit && compinit
-  eval $$(_${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK})
   _${CLI_HOOK_UPPER}_COMPLETE=zsh_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.zsh
   source ${CONFIG_COMPLETION}.zsh
 elif [ -n "$$BASH_VERSION" ]; then
-  eval $$(_${CLI_HOOK_UPPER}_COMPLETE=bash_source ${CLI_HOOK})
   _${CLI_HOOK_UPPER}_COMPLETE=bash_source ${CLI_HOOK} > ${CONFIG_COMPLETION}.bash
   source ${CONFIG_COMPLETION}.bash
 fi

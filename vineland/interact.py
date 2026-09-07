@@ -83,8 +83,8 @@ def interact(*,
 def fetch_script(script: str) -> str:
 	"""
 	Default script reader for ReExec.
-	We make this modular so it could be replaced with another source of code
-	for repeated or changed execution.
+	We make this modular so it could be replaced with another source of code for
+	repeated or changed execution.
 	"""
 	with open(script,'r') as fp:
 		return fp.read()
@@ -180,10 +180,10 @@ class ReExec:
 	Supervise interactive execution.
 
 	This class provides "commands" inside the terminal to iteratively reexecute
-	pieces of code without expensive loading operations. This function is
-	part of a simple tool for streamlining development with minimal
-	dependencies specifically on systems where it can be tedious to install
-	lots of different tools.
+	pieces of code without expensive loading operations. This function is part
+	of a simple tool for streamlining development with minimal dependencies
+	specifically on systems where it can be tedious to install lots of different
+	tools.
 	"""
 	# "reimport" will reimport all modules
 	# DEV if you use `reimport`, you must also use `go` in order

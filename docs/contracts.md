@@ -1,0 +1,92 @@
+# vineland contracts
+
+Rules that code using `vineland.truss` must follow, and behaviors the package promises. Each item names where the behavior lives so it can be checked against the source.
+
+## Two entry points, one engine
+
+`class Base(TrussBase)` and `schema = Schema(); @schema.table; Base = schema.base()` build the same thing: a `Schema` object that generates SQLAlchemy models from annotated classes. Use `TrussBase` for plain table schemas. Use `Schema` directly when the schema needs `table_order`, custom tags, or semantic hooks, or when the tables must be registered from more than one module in a controlled order. `schema_for(base)` returns the `Schema` behind either form. (`schema.py: Schema, _TrussBaseMeta, schema_for`)
+
+## Finalization
+
+A base is finalized the first time any of these happens: an attribute is read on the base such as `Base.__tables__`, a table class is instantiated, a YAML document with one of its tags is loaded, `get_yaml(Base)` is called, or `schema.base()` is called. Finalization generates the models and registers the YAML tags.
+
+- Every table must be defined before finalization. Defining a table afterward raises `RuntimeError` at the `class` statement. Import all modules that define tables before touching the base. (`schema.py: _TrussBaseMeta.__init__, Schema.table`)
+- `schema.base()` returns the same base on every call. (`schema.py: Schema.base`)
+- After finalization the class name in the defining module is rebound to the generated model, so `Author` in that module is the model. A reference imported into another module before finalization still points at the blueprint. Import the model after finalization, or read it from `Base.__tables__['author']`. (`schema.py: Schema.base`, phase 5)
+- `make_truss_document(Base)` may be called once per base. A second call raises. (`truss.py: make_truss_document`)
+- `register_tag` may be called before or after finalization; a constructor given after finalization is installed immediately. (`schema.py: Schema.register_tag`)
+
+## Column semantics
+
+| Annotation | Column | Value in memory | Notes |
+|---|---|---|---|
+| `str` | `String` | str | `MaxLen(n)` gives `String(n)` |
+| `int`, `float`, `bool` | `Integer`, `Float`, `Boolean` | as annotated | |
+| `dt.datetime` | `DateTime(timezone=True)` | datetime or str | strings are coerced to datetime at the database boundary only |
+| `dt.date` | `Date` | date or str | same |
+| `list[str]` | `String` | JSON string | assigning a list stores `json.dumps(list)`; reading gives the JSON string, decode with `json.loads` |
+| `pathlib.Path` and subclasses | `String` | whatever was assigned | a value loaded from YAML is a str |
+| anything else | | | `TypeError` at finalization naming the field |
+
+- A field with `= None` or a `X | None` annotation is nullable. A field without a default is `NOT NULL` and is a required key in YAML. (`schema.py: Schema.base`, phase 5; `truss.py: get_required_columns`)
+- An optional datetime or date stores NULL when not provided. `Annotated[dt.datetime | None, Now]` stores the insertion time as an aware UTC datetime. (`schema.py: Now`)
+- Markers are read through `Annotated[...]` on either side of `| None`, so `Annotated[str, MaxLen(5)] | None` and `Annotated[str | None, MaxLen(5)]` are equivalent. (`schema.py: _resolve_annotation`)
+- `Unique` adds a unique constraint and makes the column the natural key used by join table references and `TrussDB.upsert`. The first `Unique` column wins; `_natural_key = 'field'` on the class overrides. (`truss.py: get_natural_key`)
+
+## Relationships
+
+- `child: list["Child"]` on the parent with `parent: "Parent" = None` on the child is one-to-many. The child side may also be written `Optional["Parent"]` or `"Parent | None"`. The foreign key column `parent_id` is generated. The child row nests under the parent in YAML.
+- `list["Other"]` on both sides is many-to-many. A join table named from the two table names in alphabetical order is generated, and its rows appear at the document root with string references by natural key. (`schema.py: Schema.base`, phases 3 and 4)
+- `list["Child"]` with no back-reference on the child is one-to-many with an automatic foreign key named after the parent class. (`schema.py: Schema.base`, auto_fk)
+- List relationships are optional at construction: `Parent(name='x')` is valid without `child=[]`. Type checkers treat the field as required because the DSL uses `dataclass_transform`; suppress with `# pyright: ignore[reportCallIssue]` at the call or pass an empty list.
+- YAML tags are the snake case of the class name with acronyms kept together (`HTTPServer` tags as `!http_server`), or `__tablename__` when set. (`schema.py: _snake_case`)
+
+## Documents and validation
+
+- `truss_loads(text, Base)` and `truss_load(filename, Base)` return the loaded root object or raise `ValueError` whose message lists every missing key, invalid key, unrecognized tag, and construction error. Set `VINELAND_DEBUG=1` to re-raise the original exception instead. (`schema.py: truss_loads, _raise_validation_errors`)
+- A loaded object that failed to construct is a `YAMLAlchemyPlaceHolder`, a dict subclass. `load_error(obj)` returns the reason. (`truss.py: YAMLAlchemy.from_yaml`; `schema.py: load_error`)
+- `validate_document(text, base, known_tags=known_tags_for(base))` is the shared pipeline used by `truss_loads`, `vv truss lsp validate`, and the server. (`validate.py`)
+- `alchemy_session(Base)` gives an in-memory SQLite session with foreign keys enforced. SQLAlchemy errors inside it are re-raised as `Exception(str(e))` unless `VINELAND_DEBUG` is set. (`truss.py: alchemy_session`)
+
+## Semantic hooks
+
+A `Schema` with `register_tag('!name', 'mapping')` and a `raw_parser` extends the language server for documents whose first non-comment line carries that tag. Hook return shapes:
+
+- `raw_parser(line) -> dict | None`
+- `data_provider(name)` decorates `f() -> data`, called once at server start; a failure is logged and the provider is absent
+- `diagnostic_hook(parsed, providers) -> [{'message': str, 'severity': 'error'|'warning'|'info'|'hint'}]`
+- `document_diagnostic_hook(all_parsed, providers) -> [{'message', 'severity', 'line': int}]` where `all_parsed` is `[(line_index, parsed), ...]`
+- `hover_hook(parsed, providers) -> str | None` (Markdown)
+- `code_action_hook(line_index, lines, providers) -> [{'title': str, 'edits': [{'start_line', 'end_line', 'text'}]}]`
+
+The server reads hooks through `schema.hooks()` and `schema.data_providers`. (`schema.py: Schema.hooks`; `lsp.py: LSPState._hooked_schemas, _run_diagnostic_hook, hover_bare, code_action_bare`)
+
+## Settings
+
+- `resolve_settings(app, Base, Model, defaults=, cli=)` merges, from low to high precedence: `defaults`, `settings.yaml`, environment variables `APP_FIELD`, `cli`. Environment strings are converted to the column type; a value that does not convert raises `ValueError` naming the variable. (`settings.py: resolve_settings, scan_env`)
+- `get_config_path` and `load_settings` do not create directories. `save_settings` creates the directory. (`settings.py`)
+- `settings.yaml` lives at `<local_root>/.<app>/settings.yaml` when that directory exists, otherwise `~/.config/<app>/settings.yaml`.
+
+## Preprocessing
+
+- `resolve_refs(docs, Base)` reads each `RefList(key_field)` column, looks each string up among `docs` by `key_field`, and stores the result on `<field>_refs` as a list of matched objects with unmatched strings left in place. The column keeps its JSON string. (`preprocess.py: resolve_refs`)
+- `expand_plain_lists(data, Base, expansions={'tags': ('tag', 'value')})` replaces a raw list with a list of table objects. (`preprocess.py: expand_plain_lists`)
+- `resolve_join_refs(session, Base)` turns string references in join table rows into foreign key ids once the parent rows are in the session. (`preprocess.py: resolve_join_refs`)
+
+## Language server
+
+- Start with `vv truss lsp start -t <schema.py or package.module.Base> [-e extra ...]`. The target is a path or an import string of the form `package.module.Base`; anything else raises. `--no-schema-keys` leaves missing-key and invalid-key reporting to LSP-yaml.
+- Validate one file with `vv truss lsp validate -t ... -f data.yaml`. The `start` command has no file mode.
+- Unrecognized-tag validation spans the primary and every extra schema. Missing-key, invalid-key, and database checks apply to the primary schema only.
+- The raw tree used for completions and go-to-definition is kept per document uri. (`lsp.py: PullDiagnosticServer.data_raw_for`)
+- The sandbox generator writes `.truss-schema.json`; the server warns at the top of a document when that file is stale. Regenerate with `vv truss lsp sandbox -p <dir>`.
+
+## Logging and process state
+
+- No vineland module configures logging at import. `vineland` attaches a `NullHandler`; the `vv` entry point calls `logging.basicConfig()`. Programs that import vineland configure their own logging.
+- `import vineland` does not import SQLAlchemy, pygls, or oslo.concurrency; those load on first use of a truss or datastore name.
+- Warnings are not filtered globally. The server suppresses ruamel's reused-anchor warning only while loading editor buffers.
+
+## Exceptions
+
+Public functions raise: `RuntimeError` for finalization order errors, `TypeError` for unmapped annotation types and for `schema_for` on a base without a schema, `ValueError` from `truss_loads`, `truss_load`, and environment coercion, `ImportError` or `ValueError` from `get_truss_target`, `AssertionError` from a second `make_truss_document`. `TrussDB.upsert` and `alchemy_session` raise plain `Exception` with the database message; typed errors there are future work.

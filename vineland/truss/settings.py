@@ -65,7 +65,9 @@ language-servers = ["yaml-language-server", "truss-lsp"]
 
 [language-server.truss-lsp]
 command = "{vv_abs}"
-args = ["truss", "lsp", "start", "-t", "{schema_rel}"]
+# yaml-language-server reports missing and invalid keys via the JSON Schema, so
+#   truss-lsp stands down on those to avoid duplicate diagnostics
+args = ["truss", "lsp", "start", "--no-schema-keys", "-t", "{schema_rel}"]
 
 [language-server.yaml-language-server.config.yaml]
 schemas = {{ "./.truss-schema.json" = "*.yaml" }}
@@ -74,56 +76,14 @@ schemas = {{ "./.truss-schema.json" = "*.yaml" }}
 # neovim minimal init for LSP without plugins
 # launches truss-lsp on yaml files via vim.lsp.start (neovim 0.11+)
 nvim_init_lua = """\
+local sandbox_dir = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h')
 vim.api.nvim_create_autocmd('FileType', {{
   pattern = 'yaml',
   callback = function()
     vim.lsp.start({{
       name = 'truss-lsp',
-      cmd = {{ '{vv_abs}', 'truss', 'lsp', 'start', '-t', '{schema_rel}' }},
-      root_dir = vim.fn.getcwd(),
-    }})
-    vim.lsp.start({{
-      name = 'yamlls',
-      cmd = {{ 'yaml-language-server', '--stdio' }},
-      root_dir = vim.fn.getcwd(),
-      settings = {{
-        yaml = {{
-          schemas = {{ ['./.truss-schema.json'] = '*.yaml' }},
-          customTags = {custom_tags_lua},
-        }},
-      }},
-    }})
-  end,
-}})
--- enable completion once an LSP client attaches
-vim.api.nvim_create_autocmd('LspAttach', {{
-  callback = function(ev)
-    vim.lsp.completion.enable(true, ev.data.client_id, ev.buf, {{ autotrigger = true }})
-  end,
-}})
--- confirm completion with Enter when the popup menu is visible
-local function t(s) return vim.api.nvim_replace_termcodes(s, true, true, true) end
-vim.keymap.set('i', '<CR>', function()
-  return vim.fn.pumvisible() == 1 and t('<C-y>') or t('<CR>')
-end, {{ expr = true }})
--- diagnostic keybindings
-vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' }})
-vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
-vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
--- always show the error margin so text does not shift when they change
-vim.opt.signcolumn = "yes"
-"""
-
-# neovim minimal init for LSP without plugins
-# launches truss-lsp on yaml files via vim.lsp.start (neovim 0.11+)
-nvim_init_lua = """\
-vim.api.nvim_create_autocmd('FileType', {{
-  pattern = 'yaml',
-  callback = function()
-    vim.lsp.start({{
-      name = 'truss-lsp',
-      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '{schema_rel}' 2>/tmp/truss-lsp.log" }},
-      root_dir = vim.fn.getcwd(),
+      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '" .. sandbox_dir .. "/{schema_rel_bare}' 2>/tmp/truss-lsp.log" }},
+      root_dir = sandbox_dir,
     }})
   end,
 }})
@@ -210,9 +170,13 @@ def get_load_context():
 
 logger = logging.getLogger(__name__)
 
-def _ensure_path_representer(base=None):
+def register_path_representer(base=None):
 	"""
-	Register a YAML representer for Path objects (once).
+	Register a YAML representer so pathlib.Path values dump as plain strings.
+
+	Schema YAML instances built by make_isolated_yaml already have this, so a
+	call is only needed for the shared default instance (base=None) or a YAML
+	instance built by other means. It is idempotent.
 	"""
 	yaml = get_yaml(base)
 	if getattr(yaml, '_path_representer_registered', False):
@@ -224,49 +188,120 @@ def _ensure_path_representer(base=None):
 	# note monkey patch requires ignore
 	yaml._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 
-def get_config_path(app_name):
+def get_config_path(app_name, *, local_root=None):
 	"""
-	Return ~/.config/{app_name}/settings.yaml, mkdir if needed.
+	Return the path to settings.yaml without touching the filesystem.
+	If local_root is given and .{app_name}/ exists there, use that
+	directory. Otherwise fall back to ~/.config/{app_name}/. The directory is
+	created by save_settings when a file is first written.
 	"""
-	config_dn = Path.home() / ".config" / app_name
-	config_fn = config_dn / "settings.yaml"
-	if not config_dn.is_dir():
-		config_dn.mkdir(parents=True, exist_ok=True)
-	return config_fn
+	if local_root is not None:
+		local_dn = Path(local_root) / f'.{app_name}'
+		if local_dn.is_dir():
+			return local_dn / 'settings.yaml'
+	return Path.home() / ".config" / app_name / "settings.yaml"
 
-def load_settings(app_name, base):
+def load_settings(app_name, base, *, local_root=None):
 	"""
 	Read existing settings.yaml. Returns None if missing.
 	"""
-	config_fn = get_config_path(app_name)
+	config_fn = get_config_path(app_name, local_root=local_root)
 	if not config_fn.exists():
 		return None
 	yaml = get_yaml(base)
 	with open(config_fn) as fp:
 		return yaml.load(fp.read())
 
-def save_settings(app_name, base, instance):
+def save_settings(app_name, base, instance, *, local_root=None):
 	"""
 	Write a config model instance to settings.yaml.
 	"""
-	config_fn = get_config_path(app_name)
-	_ensure_path_representer(base)
+	config_fn = get_config_path(app_name, local_root=local_root)
+	config_fn.parent.mkdir(parents=True, exist_ok=True)
+	register_path_representer(base)
 	yaml = get_yaml(base)
 	with open(config_fn, 'w') as fp:
 		yaml.dump(instance, fp)
 
+_TRUE_WORDS = {'1', 'true', 'yes', 'on'}
+_FALSE_WORDS = {'0', 'false', 'no', 'off'}
+
+def _coerce_env_value(field_name, value, python_type):
+	"""
+	Convert an environment variable string to the field's Python type. Raises
+	ValueError with the field name when the text cannot be converted.
+	"""
+	if python_type is bool:
+		word = value.strip().lower()
+		if word in _TRUE_WORDS:
+			return True
+		if word in _FALSE_WORDS:
+			return False
+		raise ValueError(
+			f'{field_name}: expected a boolean word such as true or false, '
+			f'got {value!r}')
+	if python_type in (int, float):
+		try:
+			return python_type(value)
+		except ValueError:
+			raise ValueError(
+				f'{field_name}: expected {python_type.__name__}, '
+				f'got {value!r}') from None
+	return value
+
+def _field_types(model):
+	"""
+	Map field names to Python types for a config model, using the mapped
+	columns when the model is finalized and the annotations otherwise. Fields
+	whose type is not a scalar map to str.
+	"""
+	from sqlalchemy import Integer, Float, Boolean
+	result = {}
+	try:
+		from sqlalchemy import inspect as sa_inspect
+		mapper = sa_inspect(model)
+	except Exception:
+		mapper = None
+	if mapper is not None:
+		for col in mapper.columns:
+			kind = str
+			if isinstance(col.type, Boolean):
+				kind = bool
+			elif isinstance(col.type, Integer):
+				kind = int
+			elif isinstance(col.type, Float):
+				kind = float
+			result[col.key] = kind
+		return result
+	for field_name in _get_fields(model):
+		ann = None
+		for cls in model.__mro__:
+			ann = getattr(cls, '__annotations__', {}).get(field_name)
+			if ann is not None:
+				break
+		kind = str
+		for candidate in (bool, int, float):
+			if ann is candidate or (
+				isinstance(ann, str) and ann == candidate.__name__):
+				kind = candidate
+		result[field_name] = kind
+	return result
+
 def scan_env(app_name, model):
 	"""
 	Check os.environ for {APP_NAME}_{FIELD} variables matching model columns.
-	Returns dict of found values.
+	Returns a dict of found values converted to the column type, so an
+	integer column receives an int and a boolean column receives a bool.
 	"""
 	prefix = app_name.upper()
 	result = {}
+	field_types = _field_types(model)
 	for field_name in _get_fields(model):
 		env_name = f'{prefix}_{field_name.upper()}'
 		value = os.environ.get(env_name)
 		if value is not None:
-			result[field_name] = value
+			result[field_name] = _coerce_env_value(
+				env_name, value, field_types.get(field_name, str))
 	return result
 
 def list_env(app_name, model):
@@ -282,7 +317,8 @@ def list_env(app_name, model):
 		result.append((env_name, field_name, value))
 	return result
 
-def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
+def resolve_settings(app_name, base, model, *,
+	defaults=None, cli=None, local_root=None):
 	"""
 	Resolve a config model from layered sources.
 	Precedence (from low to high): defaults, settings.yaml, env vars, cli args.
@@ -290,8 +326,7 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	Parameters
 	----------
 	app_name : str
-	    Determines config path (~/.config/{app_name}/settings.yaml) and env var
-	    prefix ({APP_NAME_UPPER}_{FIELD_UPPER}).
+	    Determines config path and env var prefix.
 	base : TrussBase subclass
 	    Ensures YAML tags are registered.
 	model : class
@@ -300,6 +335,8 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	    Hardcoded fallback values.
 	cli : dict, optional
 	    CLI arg values (None entries are skipped).
+	local_root : str or Path, optional
+	    If given and .{app_name}/ exists there, use that for settings.
 
 	Returns
 	-------
@@ -307,11 +344,11 @@ def resolve_settings(app_name, base, model, *, defaults=None, cli=None):
 	"""
 	merged = dict(defaults or {})
 	# layer 2: settings.yaml
-	existing = load_settings(app_name, base)
+	existing = load_settings(app_name, base, local_root=local_root)
 	if existing is not None:
 		file_data = _instance_to_dict(existing)
 		if not file_data:
-			config_fn = get_config_path(app_name)
+			config_fn = get_config_path(app_name, local_root=local_root)
 			report = getattr(existing, '_exception_report', None)
 			if report:
 				raise RuntimeError(
