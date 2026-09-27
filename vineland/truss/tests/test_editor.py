@@ -156,6 +156,83 @@ def test_sublime_update_mode(tmp_path):
 	assert not (root / 'proj.sublime-project').exists()
 	assert not (root / 'makefile').exists()
 
+_WRITE_SPEC = '''
+import sys
+from vineland.truss.editor import EditorSpec, SchemaSpec, write_editor_configs
+root, schema, base, update, data = sys.argv[1:6]
+spec = EditorSpec(name='proj', root=root, editors=['sublime'],
+	schemas=[SchemaSpec(target=schema, files=['**/one.yaml'])],
+	folders=[data] if data else [],
+	sublime_base=base or None, sublime_update=update or None)
+write_editor_configs(spec)
+'''
+
+def _write_spec(root, schema, *, base='', update='', data=''):
+	result = subprocess.run(
+		[sys.executable, '-c', _WRITE_SPEC, str(root), str(schema),
+			str(base), str(update), str(data)],
+		capture_output=True, text=True, timeout=120)
+	assert result.returncode == 0, result.stderr
+
+def _resolved_schemas(project_fn):
+	"""
+	Resolve each yaml.schemas key of a Sublime project the way
+	yaml-language-server does: a file URI is absolute, and a relative path
+	is joined onto the workspace root, which Sublime sets to the first
+	project folder.
+	"""
+	from urllib.parse import urlparse, unquote
+	project = json5.loads(project_fn.read_text())
+	first = Path(project['folders'][0]['path']).expanduser()
+	workspace_dn = project_fn.parent / first
+	schemas = project['settings']['LSP']['LSP-yaml']['settings'][
+		'yaml.schemas']
+	resolved = []
+	for key in schemas:
+		if key.startswith('file://'):
+			resolved.append(Path(unquote(urlparse(key).path)))
+		else:
+			resolved.append(workspace_dn / key)
+	return resolved
+
+def test_sublime_schemas_resolve_outside_store(tmp_path):
+	# the store lives in a configuration directory while the project's
+	#   first folder is a source tree elsewhere, as in a consumer whose data
+	#   files are spread over several directories
+	store = tmp_path / 'config'
+	store.mkdir()
+	repo = tmp_path / 'repo'
+	repo.mkdir()
+	(repo / 'dev.sublime-project').write_text(_DEV_PROJECT)
+	data = _project(tmp_path, 'data') / 'data'
+	_write_spec(store, tmp_path / 'data' / 'schema.py',
+		base=repo / 'dev.sublime-project', data=data)
+	project_fn = store / 'proj.sublime-project'
+	folders = json5.loads(project_fn.read_text())['folders']
+	assert folders[0]['path'] == str(repo)
+	resolved = _resolved_schemas(project_fn)
+	assert resolved and all(fn.is_file() for fn in resolved), resolved
+
+def test_sublime_update_schemas_resolve_outside_store(tmp_path):
+	root = _project(tmp_path)
+	elsewhere = tmp_path / 'elsewhere'
+	elsewhere.mkdir()
+	project_fn = tmp_path / 'dev.sublime-project'
+	project_fn.write_text(_DEV_PROJECT.replace(
+		'"path": "."', f'"path": "{elsewhere}"'))
+	_write_spec(root, root / 'schema.py', update=project_fn)
+	resolved = _resolved_schemas(project_fn)
+	assert resolved and all(fn.is_file() for fn in resolved), resolved
+
+def test_sublime_schemas_stay_relative_inside_store(tmp_path):
+	root = _project(tmp_path)
+	_write_spec(root, root / 'schema.py')
+	project_fn = root / 'proj.sublime-project'
+	schemas = json5.loads(project_fn.read_text())['settings']['LSP'][
+		'LSP-yaml']['settings']['yaml.schemas']
+	assert list(schemas) == ['./.truss-schema.json']
+	assert all(fn.is_file() for fn in _resolved_schemas(project_fn))
+
 @pytest.mark.parametrize('bad', ['vim'])
 def test_unknown_editor_rejected(tmp_path, bad):
 	from vineland.truss.editor import spec_from_store

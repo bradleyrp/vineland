@@ -8,7 +8,9 @@ One writer serves the sandbox command, the editor command, and consumers that
 build a specification in memory. It generates the JSON Schemas that LSP-yaml
 and yaml-language-server validate against, a Sublime Text project, a Helix
 per-project configuration, a Neovim init, and a makefile, all inside the
-store directory with relative paths so the directory can move. A store that
+store directory. Paths are relative wherever the editor resolves them from
+the store directory, so the directory can move. A Sublime project whose
+first folder is elsewhere gets absolute schema URIs instead. A store that
 names an existing Sublime project has that file updated in place instead,
 with its comments preserved.
 """
@@ -255,25 +257,46 @@ def _paired_args(lsp_args, schema_map):
 		return list(lsp_args)
 	return lsp_args[:3] + ['--no-schema-keys'] + lsp_args[3:]
 
+def _sublime_schemas(schema_map, root, folders, project_dn):
+	"""
+	Return the yaml.schemas mapping for a Sublime project. Sublime sends the
+	first project folder as the workspace root, and yaml-language-server
+	joins a relative schema path onto that folder, not onto the directory of
+	the project file. A schema inside the first folder is written relative
+	to it so the tree can move as a whole. Any other schema is written as an
+	absolute file URI, which resolves regardless of the workspace.
+	"""
+	workspace_dn = None
+	if folders:
+		path = Path(folders[0].get('path', '.')).expanduser()
+		workspace_dn = (project_dn / path).resolve()
+	result = {}
+	for name, globs in schema_map.items():
+		schema_fn = (root / name).resolve()
+		if workspace_dn is not None and \
+				schema_fn.is_relative_to(workspace_dn):
+			key = './' + schema_fn.relative_to(workspace_dn).as_posix()
+		else:
+			key = schema_fn.as_uri()
+		result[key] = globs
+	return result
+
 def _update_sublime(spec, root, tags, schema_map, lsp_command):
 	"""
 	Update the existing Sublime project named by the specification in place
-	and return its path. Schema paths are written relative to the project
-	file so the editor resolves them from wherever the project lives.
+	and return its path. Schema paths are resolved against the first folder
+	of that project, which is where the language server looks for them.
 	"""
+	import json5
 	from vineland.truss.config import truss_update_sublime_project
 	project_fn = Path(spec.sublime_update).expanduser()
 	if not project_fn.is_absolute():
 		project_fn = root / project_fn
 	project_dn = project_fn.resolve().parent
-	schemas_rel = {}
-	for name, globs in schema_map.items():
-		rel = os.path.relpath(root / name, project_dn)
-		if not rel.startswith(('./', '../')):
-			rel = os.path.join('.', rel)
-		schemas_rel[rel] = globs
+	folders = json5.loads(project_fn.read_text()).get('folders', [])
+	schemas = _sublime_schemas(schema_map, root, folders, project_dn)
 	truss_update_sublime_project(
-		tags, project_fn, schemas=schemas_rel or None,
+		tags, project_fn, schemas=schemas or None,
 		lsp_command=lsp_command if spec.lsp else None)
 	return project_fn
 
@@ -304,6 +327,7 @@ def _write_sublime(spec, root, tags, schema_map, lsp_command):
 	for folder in spec.folders:
 		if folder not in have:
 			folders.append({'path': folder})
+	schemas = _sublime_schemas(schema_map, root, folders, root)
 	lsp_block = {'custom-lsp': {
 		'enabled': True,
 		'command': lsp_command,
@@ -327,8 +351,8 @@ def _write_sublime(spec, root, tags, schema_map, lsp_command):
 					'yaml.completion': True,
 					'yaml.validate': True,
 					'yaml.customTags': tags,
-					**({'yaml.schemas': schema_map}
-						if schema_map else {})},
+					**({'yaml.schemas': schemas}
+						if schemas else {})},
 				'selector': 'source.yaml'},
 			**lsp_block}}})
 	project_fn = root / f'{spec.name}.sublime-project'
