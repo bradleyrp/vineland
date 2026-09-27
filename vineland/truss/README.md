@@ -327,7 +327,7 @@ To create the demo at a specific location instead of a temp directory:
 vv truss lsp demo -p ~/worker/my-demo
 ```
 
-All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`.
+All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`. A project with several schema targets or an existing Sublime project registers a store and uses `vv truss editor` instead; see the registry section below.
 
 The sandbox includes a generated `.truss-schema.json`, a JSON Schema that LSP-yaml and yaml-language-server use for tag and key validation in Sublime Text and Helix. It is a static snapshot of the schema, so editing the schema without regenerating it leaves those editors validating against stale tags and keys. Since the truss LSP server reads the schema live, it compares the live schema against the sibling `.truss-schema.json` and warns at the top of the document when they drift, so a stale artifact does not fail silently. Regenerate with `vv truss lsp sandbox -p <path>` to clear the warning. To keep the truss server and the JSON Schema from reporting the same key errors twice, the generated Sublime and Helix configurations run the truss server with `--no-schema-keys`, which leaves missing-key and invalid-key reporting to LSP-yaml.
 
@@ -338,6 +338,47 @@ You can also validate a YAML file from the command line without starting the LSP
 ``` bash
 vv truss lsp validate -t schema.py -f data.yaml
 ```
+
+## Configuration locations
+
+Every application built on truss keeps its configuration under one directory returned by `config_dir(app_name, local_root=None)`: `<local_root>/.<app_name>/` when that directory exists, otherwise `~/.config/<app_name>/`. `settings.yaml` lives there, and so should every other file the application keeps with its settings, such as instance files or a generated editor project, so that the local rule covers all of them. A project-local directory replaces the global one entirely; the two files are not merged.
+
+vineland's own registry follows the same rule with the application name `vineland`, so `~/.config/vineland/settings.yaml` is the global registry and `<project>/.vineland/settings.yaml` is a project-local one that can be committed with the project. The registry is an index: it records the name, directory, schema targets, and editor options of each store, and nothing an application knows about itself. Application settings belong in the application's own file.
+
+## Registry and editor configuration
+
+A store is a directory whose YAML files are validated by one or more schema targets. Register one with `vv truss lsp init`:
+
+``` bash
+vv truss lsp init -p . -n myproject -t package.models.Base -e sublime --local
+```
+
+The registry document is a truss document with three tables, so it gets tag completion and validation in the editor like any other. A local registry for a project with a hand-maintained Sublime project looks like this:
+
+``` yaml
+!truss_config
+store:
+- !truss_store
+  name: myproject
+  path: .
+  editors: [sublime]
+  sublime_update: myproject.sublime-project
+  schema:
+  - !truss_schema
+    target: package.models.Base
+    files: [data/*.yaml]
+  - !truss_schema
+    target: package.settings.ConfigBase
+    files: []
+```
+
+`vv truss editor` then writes the editor files into the store directory. Every target contributes its YAML tags. Each target with a non-empty `files` list gets a JSON Schema, `.truss-schema.json` for the first target and `.truss-schema-<name>.json` for the rest, mapped to those globs in the editors' `yaml.schemas` setting. An empty `files` list means the target contributes tags only, which is the right choice for documents whose root the generated schema does not describe, such as a tagged mapping or a multi-document stream. The first target is the language server's primary and the rest are passed as extras.
+
+With `sublime_update` naming an existing project file, the LSP-yaml tag list, the schema mapping, and the truss server command are updated in that file in place with its comments preserved, and no other Sublime file is written. Without it a new `<name>.sublime-project` is generated, optionally seeded from `sublime_base` and listing the extra `folders`. Helix and Neovim files are written when those editors are listed. A store with `lsp: false` writes tags and schemas for LSP-yaml but no truss server command, for data the server cannot load. A target may name a `json_schema` callable, an import string of a function that takes the finalized base and returns the JSON Schema dict, for documents that carry root keys beyond the schema tables.
+
+Consumers that compute their store from their own settings, such as one whose data files are spread over several directories, build the same specification in memory with `EditorSpec` and `SchemaSpec` from `vineland.truss.editor` and call `write_editor_configs` directly. `make_sandbox` and `vv truss lsp demo` are the single-schema form of the same writer.
+
+The registry and editor commands run from a `vineland[truss]` install. Starting the language server from the generated configuration needs the `lsp` extra in the environment whose `vv` the files name.
 
 ## Semantic schema hooks
 

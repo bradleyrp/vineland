@@ -36,14 +36,15 @@ subl_conf_def = {
 makefile_s = """\
 CURRENT_DIR := $(shell pwd)
 NAME := $(notdir $(CURRENT_DIR))
+DATA ?= {data}
 .PHONY: subl hx nvim
 define WORKSPACE_FILE
-{
+{{
 	"expanded_folders":
 	[
 		"$(PWD)"
 	],
-}
+}}
 endef
 export WORKSPACE_FILE
 $(NAME).sublime-workspace:
@@ -51,26 +52,30 @@ $(NAME).sublime-workspace:
 subl: $(NAME).sublime-workspace
 	subl -n $(NAME).sublime-project
 hx:
-	hx data.yaml
+	hx $(DATA)
 nvim:
-	nvim -u nvim-lsp.lua data.yaml
+	nvim -u nvim-lsp.lua $(DATA)
 """
 
 # helix per-project LSP configuration template
-# the command and args are filled in by make_sandbox
+# the servers, command, args, and schema section are filled in by the editor
+#   writer, which pairs truss-lsp with yaml-language-server only when that
+#   server is installed
 helix_languages_toml = """\
 [[language]]
 name = "yaml"
-language-servers = ["yaml-language-server", "truss-lsp"]
+language-servers = {servers}
 
 [language-server.truss-lsp]
 command = "{vv_abs}"
-# yaml-language-server reports missing and invalid keys via the JSON Schema, so
-#   truss-lsp stands down on those to avoid duplicate diagnostics
-args = ["truss", "lsp", "start", "--no-schema-keys", "-t", "{schema_rel}"]
+{args_note}args = {args}
+{schemas_section}"""
 
+helix_schemas_section = """
 [language-server.yaml-language-server.config.yaml]
-schemas = {{ "./.truss-schema.json" = "*.yaml" }}
+# the truss tags, so yaml-language-server does not report them as unresolved
+customTags = {tags}
+schemas = {{ {schemas} }}
 """
 
 # neovim minimal init for LSP without plugins
@@ -82,7 +87,7 @@ vim.api.nvim_create_autocmd('FileType', {{
   callback = function()
     vim.lsp.start({{
       name = 'truss-lsp',
-      cmd = {{ 'sh', '-c', "'{vv_abs}' truss lsp start -t '" .. sandbox_dir .. "/{schema_rel_bare}' 2>/tmp/truss-lsp.log" }},
+      cmd = {{ 'sh', '-c', {cmd_lua} }},
       root_dir = sandbox_dir,
     }})
   end,
@@ -98,10 +103,17 @@ local function t(s) return vim.api.nvim_replace_termcodes(s, true, true, true) e
 vim.keymap.set('i', '<CR>', function()
   return vim.fn.pumvisible() == 1 and t('<C-y>') or t('<CR>')
 end, {{ expr = true }})
--- diagnostic keybindings
+-- show diagnostic messages inline after the offending line, since neovim
+--   0.11 shows only the sign and underline by default
+vim.diagnostic.config({{ virtual_text = true, severity_sort = true }})
+-- diagnostic keybindings: ]d and [d jump between diagnostics, <leader>e
+--   opens the full message for the cursor line in a float, and <leader>q
+--   lists every diagnostic in the location list. <leader> is backslash
+--   unless mapleader is set
 vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' }})
 vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
 vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
+vim.keymap.set('n', '<leader>q', vim.diagnostic.setloclist, {{ desc = 'list diagnostics' }})
 -- always show the error margin so text does not shift when they change
 vim.opt.signcolumn = "yes"
 -- do not auto-select the first completion item
@@ -188,18 +200,32 @@ def register_path_representer(base=None):
 	# note monkey patch requires ignore
 	yaml._path_representer_registered = True  # pyright: ignore[reportAttributeAccessIssue]
 
-def get_config_path(app_name, *, local_root=None):
+def config_dir(app_name, *, local_root=None):
 	"""
-	Return the path to settings.yaml without touching the filesystem.
-	If local_root is given and .{app_name}/ exists there, use that
-	directory. Otherwise fall back to ~/.config/{app_name}/. The directory is
-	created by save_settings when a file is first written.
+	Return the directory that holds an application's configuration without
+	touching the filesystem. When local_root is given and a .{app_name}
+	directory exists there, that directory is the configuration directory and
+	the global location is ignored entirely, so a project-local configuration
+	replaces the global one rather than layering over it. Otherwise the global
+	location ~/.config/{app_name} is returned. Every file an application keeps
+	alongside its settings, such as instance files or generated editor
+	projects, should be placed relative to this directory so that the local
+	rule covers all of them.
 	"""
 	if local_root is not None:
-		local_dn = Path(local_root) / f'.{app_name}'
+		local_dn = Path(local_root).expanduser() / f'.{app_name}'
 		if local_dn.is_dir():
-			return local_dn / 'settings.yaml'
-	return Path.home() / ".config" / app_name / "settings.yaml"
+			return local_dn
+	return Path.home() / ".config" / app_name
+
+def get_config_path(app_name, *, local_root=None):
+	"""
+	Return the path to settings.yaml without touching the filesystem. The
+	directory comes from config_dir, so a project-local .{app_name}/ under
+	local_root wins over ~/.config/{app_name}/. The directory is created by
+	save_settings when a file is first written.
+	"""
+	return config_dir(app_name, local_root=local_root) / 'settings.yaml'
 
 def load_settings(app_name, base, *, local_root=None):
 	"""

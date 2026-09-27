@@ -4,12 +4,9 @@
 import io
 import os
 import re
-import sys
-import copy
 import json
 import logging
 import warnings
-import importlib
 import contextlib
 from typing import Any
 from pathlib import Path
@@ -25,15 +22,10 @@ from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
 from vineland.truss.validate import validate_loaded
 from vineland.truss.validate import TagError
-from vineland.truss.settings import subl_conf_def
-from vineland.truss.settings import makefile_s
-from vineland.truss.settings import helix_languages_toml
-from vineland.truss.settings import nvim_init_lua
 from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
 from vineland.truss.schema import schema_for
-from vineland import import_remote
-from vineland.utils import module_name_for_path
+from vineland.truss.target import get_truss_target  # noqa: F401
 import traceback
 
 from typing import TYPE_CHECKING
@@ -85,42 +77,6 @@ def _quiet_yaml_warnings():
 		yield
 
 ### CLI
-
-def get_truss_target(target):
-	"""
-	Load a DelcarativeBase module for a truss from a path or import statement.
-	"""
-	if isinstance(target,str) and target.endswith('.py'):
-		target = Path(target).expanduser().absolute()
-	if isinstance(target,Path):
-		if target.exists():
-			module = import_remote(
-				name=module_name_for_path(target),path=str(target))
-			return module.Base
-		else:
-			raise Exception(f'path {target} does not exist')
-	elif isinstance(target,str):
-		# an import string such as 'package.models.Base' names a module and an
-		#   attribute in that module
-		module_name, _, attr = target.rpartition('.')
-		if not module_name:
-			raise ValueError(
-				f'target {target!r} must be a path to a .py file or an import '
-				f'string of the form package.module.Base')
-		try:
-			module = importlib.import_module(module_name)
-		except ImportError as exc:
-			raise ImportError(
-				f'cannot import {module_name!r} for target {target!r}: '
-				f'{exc}') from exc
-		try:
-			return getattr(module,attr)
-		except AttributeError:
-			raise ImportError(
-				f'module {module_name!r} has no attribute {attr!r} for '
-				f'target {target!r}') from None
-	else:
-		raise TypeError(f'cannot understand target type: {target!r}')
 
 def lsp_start(*,target_ask,extras=(),debug_mode=False,
 		report_schema_keys=report_schema_keys_default):
@@ -1536,70 +1492,23 @@ def definition_bare(
 def make_sandbox(*,path,config=None,schema_file='schema.py'):
 	"""
 	Create a folder with editor configurations for working with a YAML file via
-	the truss LSP. Generates a Sublime Text project, a Helix per-project config,
-	a Neovim init, a JSON Schema for LSP-yaml, and a makefile. Uses relative
-	paths so the directory is relocatable.
+	the truss LSP. This is the single-schema form of the editor writer: the
+	schema file in the directory is the only target and every YAML file in
+	the directory is validated against it. Generates a Sublime Text project,
+	a Helix per-project config, a Neovim init, a JSON Schema for LSP-yaml, and
+	a makefile, with relative paths so the directory is relocatable.
 	"""
+	from vineland.truss.editor import EditorSpec
+	from vineland.truss.editor import SchemaSpec
+	from vineland.truss.editor import write_editor_configs
 	path_script = os.path.join(path,schema_file)
 	if not os.path.isfile(path_script):
 		raise Exception(f'cannot find {path_script}')
-	mod = import_remote(
-		name=module_name_for_path(path_script),path=path_script)
-	Base = mod.Base
-	# finalize the document so join table classes are created and registered
-	#   in __tables__ before we enumerate YAML tags
-	make_truss_document(Base)
-	# generate JSON Schema for LSP-yaml hover docs and validation
-	from vineland.truss.jsonschema import generate_json_schema
-	basename = os.path.basename(path)
-	json_schema = generate_json_schema(Base, title=basename)
-	schema_json_fn = os.path.join(path, '.truss-schema.json')
-	with open(schema_json_fn, 'w') as fp:
-		fp.write(json.dumps(json_schema, indent='\t'))
-	project_fn_abs = os.path.join(path,f'{basename}.sublime-project')
-	# copy the template so repeated sandboxes in one process do not inherit
-	#   the previous schema's tags
-	project = copy.deepcopy(subl_conf_def)
-	# set the YAML tags
-	# all tables are marked as the mapping type
-	project['settings']['LSP']['LSP-yaml']['settings']['yaml.customTags'] = [
-		f'{v.yaml_tag} mapping' for v in Base.tables.values()]
-	project['settings']['LSP']['LSP-yaml']['settings']['yaml.schemas'] = {
-		'./.truss-schema.json': '*.yaml'}
-	# use the absolute path for vv since it is external to the project.
-	#   if the venv moves, regenerate with `vv truss lsp sandbox`
-	vv_abs = os.path.join(os.path.dirname(sys.executable),'vv')
-	# use a relative path for the schema target so the directory is
-	#   relocatable without editing the sublime-project file
-	schema_rel = os.path.join('.',schema_file)
-	# LSP-yaml reports missing and invalid keys via the JSON Schema in this
-	#   project, so truss-lsp stands down on those to avoid duplicate
-	#   diagnostics. the manual-test command below keeps them since it runs
-	#   truss-lsp on its own
-	project['settings']['LSP']['custom-lsp']['command'] = [
-		vv_abs,"truss","lsp","start","--no-schema-keys","-t",schema_rel]
-	cmd = ' '.join([vv_abs, 'truss', 'lsp', 'start', '-t', schema_rel])
-	with open(project_fn_abs,'w') as fp:
-		fp.write(json.dumps(project,indent='\t'))
-	# helix per-project config
-	helix_dn = os.path.join(path,'.helix')
-	os.makedirs(helix_dn,exist_ok=True)
-	with open(os.path.join(helix_dn,'languages.toml'),'w') as fp:
-		fp.write(helix_languages_toml.format(
-			vv_abs=vv_abs,schema_rel=schema_rel))
-	# neovim minimal init with yaml-language-server schema support
-	custom_tags = [f'{v.yaml_tag} mapping' for v in Base.tables.values()]
-	custom_tags_lua = '{ ' + ', '.join(
-		f"'{t}'" for t in custom_tags) + ' }'
-	with open(os.path.join(path,'nvim-lsp.lua'),'w') as fp:
-		fp.write(nvim_init_lua.format(
-			vv_abs=vv_abs,schema_rel=schema_rel,
-			schema_rel_bare=schema_file,
-			custom_tags_lua=custom_tags_lua))
-	with open(os.path.join(path,'makefile'),'w') as fp:
-		fp.write(makefile_s)
-	logger.info(f'sandbox ready at {path}')
-	logger.info(f'manual test: cd {path} && {cmd}')
+	spec = EditorSpec(
+		name=os.path.basename(os.path.abspath(path)),
+		root=Path(path),
+		schemas=[SchemaSpec(target=schema_file)])
+	return write_editor_configs(spec)
 
 def lsp_demo(*, path=None):
 	"""

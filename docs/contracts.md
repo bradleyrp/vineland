@@ -13,7 +13,7 @@ A base is finalized the first time any of these happens: an attribute is read on
 - Every table must be defined before finalization. Defining a table afterward raises `RuntimeError` at the `class` statement. Import all modules that define tables before touching the base. (`schema.py: _TrussBaseMeta.__init__, Schema.table`)
 - `schema.base()` returns the same base on every call. (`schema.py: Schema.base`)
 - After finalization the class name in the defining module is rebound to the generated model, so `Author` in that module is the model. A reference imported into another module before finalization still points at the blueprint. Import the model after finalization, or read it from `Base.__tables__['author']`. (`schema.py: Schema.base`, phase 5)
-- `make_truss_document(Base)` may be called once per base. A second call raises. (`truss.py: make_truss_document`)
+- `make_truss_document(Base)` may be called once per base. A second call raises. It may be called after rows of the base have been instantiated or loaded, since the document link is added to already configured mappers. (`truss.py: make_truss_document`)
 - `register_tag` may be called before or after finalization; a constructor given after finalization is installed immediately. (`schema.py: Schema.register_tag`)
 
 ## Column semantics
@@ -65,7 +65,15 @@ The server reads hooks through `schema.hooks()` and `schema.data_providers`. (`s
 
 - `resolve_settings(app, Base, Model, defaults=, cli=)` merges, from low to high precedence: `defaults`, `settings.yaml`, environment variables `APP_FIELD`, `cli`. Environment strings are converted to the column type; a value that does not convert raises `ValueError` naming the variable. (`settings.py: resolve_settings, scan_env`)
 - `get_config_path` and `load_settings` do not create directories. `save_settings` creates the directory. (`settings.py`)
-- `settings.yaml` lives at `<local_root>/.<app>/settings.yaml` when that directory exists, otherwise `~/.config/<app>/settings.yaml`.
+- `config_dir(app, local_root=)` is the one resolver for an application's configuration directory: `<local_root>/.<app>` when that directory exists, otherwise `~/.config/<app>`. `settings.yaml` and every other file an application keeps with its settings, such as instance files or generated editor projects, live under it. (`settings.py: config_dir`; tested in `test_settings.py`)
+- A project-local `.<app>/` directory replaces the global directory entirely. Keys are not merged across the two files, so a local `settings.yaml` that omits a key does not inherit it from the global one. (`settings.py: config_dir`; `test_settings.py: test_config_dir_prefers_local_and_replaces_global`)
+
+## Registry and editor configuration
+
+- The registry is the index of projects that carry a truss schema: name, directory, schema targets, and editor options per store, and nothing an application knows about itself. It lives at `config_dir('vineland')/settings.yaml`, so a `.vineland/` directory in a project holds a project-local registry that replaces the global one for commands run in that project. Relative store paths in a local registry resolve against the project directory. (`config.py: TrussConfig, TrussStore, TrussSchema, find_config, store_root`)
+- `vv truss lsp init -p DIR -n NAME -t TARGET [-t EXTRA ...] [-f GLOB ...] [-e EDITOR ...] [--sublime-update FILE] [--local]` registers a store. `vv truss editor [-p DIR | -n NAME]` writes its editor files into the store directory: `.truss-schema*.json`, a Sublime project or an in-place update of an existing one with comments preserved, `.helix/languages.toml`, `nvim-lsp.lua`, and a `makefile`. The first target is the language server's primary and receives `--no-schema-keys`; the rest are extras. (`editor.py: write_editor_configs`; `config.py: truss_update_sublime_project`; `test_editor.py`)
+- A schema whose `files` is an empty list contributes tags but no JSON Schema, for documents whose root the generated schema does not describe. A store with `lsp: false` writes tags and schemas for LSP-yaml but no truss server command, and no Helix or Neovim files. (`editor.py: spec_from_store`)
+- `vv truss lsp init`, `vv truss editor`, and `vv truss lsp sandbox` run from a `vineland[truss]` install; the language server commands need the `lsp` extra and import it when they run. (`truss/cli.py`; `target.py`)
 
 ## Preprocessing
 

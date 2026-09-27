@@ -21,14 +21,24 @@ from vineland.truss.schema import (
 	_resolve_annotation, _classify_field, _snake_case, schema_for,
 	Unique, MaxLen, RefList, Desc)
 
+# the forms the coercing column types accept, as JSON Schema patterns. the
+#   JSON Schema date-time format would demand strict RFC 3339 with a T
+#   separator and a zone, while truss coerces any ISO 8601 form that
+#   datetime.fromisoformat reads: a date alone, a space or T before the time,
+#   optional seconds and fraction, and an optional zone
+DATE_PATTERN = r'^\d{4}-\d{2}-\d{2}$'
+DATETIME_PATTERN = (
+	r'^\d{4}-\d{2}-\d{2}'
+	r'([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?)?$')
+
 # map SQLAlchemy column types to JSON Schema types
 _SA_TO_JSON = {
 	String: {'type': 'string'},
 	Integer: {'type': 'integer'},
 	Float: {'type': 'number'},
 	Boolean: {'type': 'boolean'},
-	Date: {'type': 'string', 'format': 'date'},
-	DateTime: {'type': 'string', 'format': 'date-time'},
+	Date: {'type': 'string', 'pattern': DATE_PATTERN},
+	DateTime: {'type': 'string', 'pattern': DATETIME_PATTERN},
 }
 
 def _unwrap_optional(ann):

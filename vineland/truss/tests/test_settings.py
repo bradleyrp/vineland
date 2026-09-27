@@ -46,3 +46,23 @@ def test_reading_does_not_create_config_dir(monkeypatch, tmp_path):
 	assert path.exists()
 	loaded = load_settings('sapp', SBase)
 	assert loaded is not None and loaded.port == 1
+
+def test_config_dir_prefers_local_and_replaces_global(monkeypatch, tmp_path):
+	from vineland.truss.settings import config_dir
+	monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+	project = tmp_path / 'project'
+	project.mkdir()
+	# without a local directory every path is global
+	assert config_dir('sapp', local_root=project) == \
+		tmp_path / 'home' / '.config' / 'sapp'
+	save_settings('sapp', SBase, SConfig(port=1, label='global'))
+	# a local directory takes over entirely, so the global label is not
+	#   merged into the local result
+	(project / '.sapp').mkdir()
+	assert config_dir('sapp', local_root=project) == project / '.sapp'
+	save_settings('sapp', SBase, SConfig(port=2), local_root=project)
+	inst = resolve_settings('sapp', SBase, SConfig, local_root=project)
+	assert inst.port == 2
+	assert inst.label is None
+	assert get_config_path('sapp', local_root=project).parent == \
+		project / '.sapp'

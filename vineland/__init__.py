@@ -70,6 +70,7 @@ _LAZY = {
 	'register_path_representer': (
 		'vineland.truss.settings', 'register_path_representer'),
 	'get_config_path': ('vineland.truss.settings', 'get_config_path'),
+	'config_dir': ('vineland.truss.settings', 'config_dir'),
 	'list_env': ('vineland.truss.settings', 'list_env'),
 	'read_config': ('vineland.truss.config', 'read_config'),
 	'write_config': ('vineland.truss.config', 'write_config'),
@@ -104,6 +105,7 @@ if TYPE_CHECKING:
 	from .truss.settings import save_settings
 	from .truss.settings import register_path_representer
 	from .truss.settings import get_config_path
+	from .truss.settings import config_dir
 	from .truss.settings import list_env
 	from .truss.config import read_config
 	from .truss.config import write_config
@@ -170,6 +172,7 @@ __all__ = [
 	'save_settings',
 	'register_path_representer',
 	'get_config_path',
+	'config_dir',
 	'list_env',
 	'read_config',
 	'write_config',

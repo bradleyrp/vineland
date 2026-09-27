@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # vim: noet:ts=4:sts=4:sw=4
 
+import os
 import re
 import json
 import subprocess
@@ -11,12 +12,12 @@ from typing import Any
 
 from vineland.interact import debugger_click
 from vineland.cli import cli_parent
-from vineland.truss.lsp import lsp_start
-from vineland.truss.lsp import lsp_validate
-from vineland.truss.lsp import lsp_demo
-from vineland.truss.lsp import make_sandbox
 from vineland.truss.config import truss_finder
 from vineland.truss.config import truss_store_init
+
+# the language server module imports pygls, which only the lsp extra
+#   installs, so the commands that need it import it when they run and the
+#   registry and editor commands work from a truss-only install
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ def start_cli(*,target_ask,extras,report_schema_keys,debug_mode=False):
 	Start the language server over stdio. Use "vv truss lsp validate" to
 	check a single file from the command line.
 	"""
+	from vineland.truss.lsp import lsp_start
 	return lsp_start(
 		target_ask=target_ask,
 		extras=extras,
@@ -92,6 +94,7 @@ def validate_cli(*,target,filename,debug_mode):
 	"""
 	Validate a YAML file against a truss schema from the command line.
 	"""
+	from vineland.truss.lsp import lsp_validate
 	return lsp_validate(
 		target=target,
 		filename=filename,
@@ -106,6 +109,7 @@ def demo_cli(*,path):
 	"""
 	Create a self-contained demo of the truss LSP for Sublime Text.
 	"""
+	from vineland.truss.lsp import lsp_demo
 	return lsp_demo(path=path)
 
 @cli.command('monitor')
@@ -152,12 +156,34 @@ def lspmon_cli() -> None:
 	type=click.Path(exists=False, path_type=Path),
 	required=True)
 @click.option('-n','--name', default=None, type=str)
+@click.option('-t','--target','targets', multiple=True,
+	help='Schema target, a schema.py path or an import string such as '
+		'package.models.Base. Repeat for extra targets; the first is the '
+		'primary.')
+@click.option('-f','--files', multiple=True,
+	help='Glob for the YAML files the targets validate, relative to the '
+		'store. Repeatable. Every YAML file when omitted.')
+@click.option('-e','--editor','editors', multiple=True,
+	type=click.Choice(['sublime','helix','nvim']),
+	help='Editor configuration to write. Repeatable. All when omitted.')
+@click.option('--sublime-update', default=None, type=str,
+	help='An existing sublime project to update in place instead of '
+		'writing a new one.')
+@click.option('--local', is_flag=True, default=False,
+	help='Write the registry to <path>/.vineland/settings.yaml so it can be '
+		'committed with the project, instead of the global registry.')
 @debugger_click
-def init_cli(path,*,name):
+def init_cli(path,*,name,targets,files,editors,sublime_update,local):
 	"""
-	Initialize a truss store via command line.
+	Register a truss store. Records the directory, its schema targets, and
+	how its editor configuration is written, then "vv truss editor" writes
+	the files.
 	"""
-	return truss_store_init(path=path,name=name)
+	if name is None:
+		name = Path(path).expanduser().resolve().name
+	return truss_store_init(path=path,name=name,targets=targets,
+		files=files or None,editors=editors or None,
+		sublime_update=sublime_update,local=local)
 
 @cli.command('sandbox')
 @click.option('--path','-p',
@@ -169,7 +195,39 @@ def init_cli(path,*,name):
 @debugger_click
 def sandbox_cli(*,path,name) -> None:
 	"""
-	Current demo of LSP features.
+	Regenerate the editor configuration of a single-schema sandbox whose
+	schema.py sits in its directory. Use "vv truss editor" for a registered
+	store with several targets.
 	"""
-	path_dn = truss_finder(name=name,path=path)
-	make_sandbox(path=path_dn)
+	from vineland.truss.lsp import make_sandbox
+	store = truss_finder(name=name,path=path,
+		local_root=path or os.getcwd())
+	make_sandbox(path=str(store._truss_root))
+
+@cli_group.command('editor')
+@click.help_option('-h','--help')
+@click.option('--path','-p',
+	type=click.Path(exists=True,file_okay=False),
+	required=False,
+	help='Store directory. The working directory when omitted.')
+@click.option('--name','-n',
+	type=str,
+	required=False,
+	help='Store name in the registry, as an alternative to the path.')
+@debugger_click
+def editor_cli(*,path,name) -> None:
+	"""
+	Write the editor configuration for a registered store: JSON Schemas for
+	LSP-yaml, a Sublime Text project, a Helix config, a Neovim init, and a
+	makefile. The store is read from <path>/.vineland/settings.yaml when that
+	exists, otherwise from ~/.config/vineland/settings.yaml.
+	"""
+	from vineland.truss.editor import spec_from_store
+	from vineland.truss.editor import write_editor_configs
+	local_root = path or os.getcwd()
+	if name is None and path is None:
+		path = local_root
+	store = truss_finder(name=name,path=path,local_root=local_root)
+	written = write_editor_configs(spec_from_store(store))
+	for label, fn in written.items():
+		click.echo(f'status: wrote {fn}')

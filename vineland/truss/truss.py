@@ -664,8 +664,10 @@ def make_truss_document(Base):  # noqa: C901
 	tables = {}
 	for table_name,cls in Base.__tables__.items():
 		tables[table_name] = cls
-	# we also include join tables defined by sqlalchemy.Table
-	tables_reflected = list(
+	# we also include join tables defined by sqlalchemy.Table. the set
+	#   difference is sorted so that the join classes, and the tag lists
+	#   written from them, come out in the same order on every run
+	tables_reflected = sorted(
 		Base.metadata.tables.keys() - Base.__tables__.keys())
 
 	# create ORM classes for each reflected table which tables are created with
@@ -755,12 +757,12 @@ def make_truss_document(Base):  # noqa: C901
 	tables_keys = sorted(tables.keys(),
 		key=lambda x: table_order.get(x,len(table_order)))
 
-	# prepare document attributes to link the document to lists of tables
+	# prepare document attributes to link the document to lists of tables.
+	#   the relationships are attached after the class exists, see below
 	attrs = {
 		'__annotations__':{},
 		'__tablename__':'document',
 		'id':mapped_column(Integer, primary_key=True),}
-	attrs_tables = {}
 	# attach serialize rules
 	# ...!!! explain the dot syntax
 	serialize_rules: tuple[str, ...] = ('-id',)
@@ -768,26 +770,24 @@ def make_truss_document(Base):  # noqa: C901
 		# omit items not included in the document order from _table_order
 		if table_order and table_order.get(table_name,None) is None:
 			continue
-		cls = tables[table_name]
-		class_name = cls.__name__
-		# add the relationship to the ORM class
-		this_list = relationship(cls,
-			back_populates="document",
-			cascade="all, delete-orphan",)
-		attrs_tables[table_name] = this_list
-		# also add to the type annotations because this attribute holds the
-		#   type annotations whenever we add the relationship
-		attrs['__annotations__'][table_name] = \
-			Mapped[typing.List[typing.ForwardRef(class_name)]]
 		# include this table in serialize rules
 		serialize_rules = tuple(list(serialize_rules) +
 			[f'-{table_name}.document'])
 	# attach serialize rules at the end
 	attrs['serialize_rules'] = serialize_rules  # pyright: ignore[reportArgumentType]  # noqa: E501
-	attrs.update(**attrs_tables)
 
-	# create the document table
-	Document = type('Document',(Base,YAMLAlchemy,),attrs)
+	# the document link is two one-directional relationships rather than a
+	#   back-populated pair. a table mapper may already be configured when
+	#   this runs, which happens as soon as any row of the base has been
+	#   instantiated or loaded, for example when a program resolves its
+	#   settings before generating editor files. adding a property to a
+	#   configured mapper initializes it at once, and a back-populated
+	#   relationship then looks up its counterpart, which cannot exist yet
+	#   for every table at the same time. without back_populates each side
+	#   initializes on its own, and overlaps declares that both write the
+	#   same foreign key so SQLAlchemy does not warn. the foreign key
+	#   columns go on first so a relationship that initializes immediately
+	#   finds its column
 
 	# reformulate tables for a truss YAML document
 	for table_name in tables_keys:
@@ -799,35 +799,46 @@ def make_truss_document(Base):  # noqa: C901
 		# omit items not included in the document order from _table_order
 		if table_order and table_order.get(table_name,None) is None:
 			continue
+		document_id: Mapped[int] = mapped_column(
+			ForeignKey("document.id"))
+		setattr(cls, "document_id", document_id)
+
+	# create the document table
+	Document = type('Document',(Base,YAMLAlchemy,),attrs)
+
+	for table_name in tables_keys:
+		cls = tables[table_name]
+		# omit items not included in the document order from _table_order
+		if table_order and table_order.get(table_name,None) is None:
+			continue
 		# collect the table name
 		table_name = getattr(cls,'__tablename__',None)
 		if table_name is None:
 			table_name = getattr(cls,'fullname',None)
 		if table_name is None:
 			raise AssertionError(f'cannot get the tablename from cls: {cls}')
-		# add the foreign key column before the relationship that uses it, so
-		#   that a mapper configured earlier in the process can initialize the
-		#   relationship immediately without a missing-column error
-		document_id: Mapped[int] = mapped_column(
-			ForeignKey("document.id"))
-		setattr(cls, "document_id", document_id)
-		# link this table up to the document
+		# the document owns its rows, so adding a document to a session
+		#   cascades to every row it lists
+		this_list = relationship(cls,
+			cascade="all, delete-orphan",
+			overlaps="document",)
+		setattr(Document, table_name, this_list)
+		# link this table up to the document. the row side does not cascade
+		#   back to the document, a critical feature that ensures that when
+		#   loading a document, the recursive formulation of relationships
+		#   across objects does not lead a database error in one row, for
+		#   example a non-unique name, to appear for every other object of
+		#   the same type. note that we originally solved this error in
+		#   lsp.py by simply "stripping all relationships". since the
+		#   creation of a document is an entirely automated process, it makes
+		#   sense to simply prevent the cascade here so that both adding
+		#   items to the database or using lsp.py produce errors just in
+		#   time, essentially only for the first object to violate the rule
+		# dev: in the future we might want to write a function that strips
+		#   all document relationships from inside the database after
+		#   loading it, since the YAML file is really just a prosthetic or
+		#   an interface for working with data
 		document: Mapped[Document] = relationship(Document,
-			back_populates=table_name,
-			# critical feature that ensures that when loading a document, the
-			#   recursive formulation of relationships across objects does not
-			#   lead a database error in one row, for example a non-unique name,
-			#   to appear for every other object of the same type. note that we
-			#   originally solved this error in lsp.py by simply "stripping all
-			#   relationships". however, since the creation of a document is an
-			#   entirely automated process, it makes sense to simply prevent
-			#   the cascading backreferences here so that both adding items to
-			#   the database or using lsp.py will both produce errors just in
-			#   time, essentially only for the first object to violate the rule
-			# dev: in the future we might want to write a function that strips
-			#   all document relationships from inside the database after
-			#   loading it, since the YAML file is really just a prosthetic or
-			#   an interface for working with data
-			cascade_backrefs=False,
-			cascade="merge",)
+			cascade="merge",
+			overlaps=table_name,)
 		setattr(cls, "document", document)

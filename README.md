@@ -18,11 +18,13 @@ This file is the map. Read `docs/contracts.md` for the rules that code using the
 | `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `alchemy_session` | sqlalchemy, sqlalchemy-serializer, ruamel.yaml |
 | `vineland/truss/validate.py` | document validation shared by `truss_load`, the CLI, and the server: `validate_document`, `collect_errors`, `known_tags_for`, error classes | |
 | `vineland/truss/settings.py` | layered settings (`resolve_settings`, `load_settings`, `save_settings`), `load_context`, editor config templates | |
-| `vineland/truss/config.py` | the `~/.config/vineland` store registry, `truss_update_sublime_project` | json-five |
+| `vineland/truss/config.py` | the store registry at `config_dir('vineland')`, global or project-local: `TrussConfig`, `TrussStore`, `TrussSchema`, `truss_finder`, `truss_store_init`, `truss_update_sublime_project` | json-five |
+| `vineland/truss/editor.py` | `write_editor_configs`, `spec_from_store`: JSON Schemas and Sublime, Helix, and Neovim files for a store | |
+| `vineland/truss/target.py` | `get_truss_target`: load a base from a schema.py path or an import string without importing pygls | |
 | `vineland/truss/preprocess.py` | `resolve_refs`, `expand_plain_lists`, `resolve_join_refs` for raw documents | |
 | `vineland/truss/jsonschema.py` | `generate_json_schema` for LSP-yaml | |
 | `vineland/truss/db.py` | `TrussDB` upsert and query wrapper | |
-| `vineland/truss/lsp.py` | the language server, `vv truss lsp` commands, sandbox generation | pygls (extra `lsp`) |
+| `vineland/truss/lsp.py` | the language server, `vv truss lsp start`, `validate`, and `demo`, `make_sandbox` | pygls (extra `lsp`) |
 | `vineland/truss/cli.py` | `vv truss` command group | |
 | `vineland/truss/examples/` | runnable MWEs, each also generates an editor sandbox | |
 | `vineland/truss/tests/`, `vineland/tests/` | the test suite | pytest (extra `test`) |
@@ -33,7 +35,7 @@ Everything below is importable from `vineland`. Deep imports from `vineland.trus
 
 - Schema definition: `TrussBase`, `Schema`, `schema_for`, `Unique`, `MaxLen`, `RefList`, `Desc`, `Now`, `Annotated`, `validates`
 - Documents: `make_truss_document`, `truss_load`, `truss_loads`, `load_error`, `inspect_models`, `truss_yaml` (alias of `get_yaml`), `make_isolated_yaml`, `YAMLAlchemy`, `truss_base`
-- Settings: `resolve_settings`, `load_settings`, `save_settings`, `get_config_path`, `list_env`, `register_path_representer`, `load_context`, `get_load_context`, `read_config`, `write_config`
+- Settings: `resolve_settings`, `load_settings`, `save_settings`, `config_dir`, `get_config_path`, `list_env`, `register_path_representer`, `load_context`, `get_load_context`, `read_config`, `write_config`
 - Helpers: `interact`, `debugger_click`, `basher`, `delve`, `delvetry`, `delveset`, `catalog`, `classprop`, `import_remote`, `yaml_str`, `datastore`, `NamedTemporaryFile`
 
 The `Schema` object reached through `schema_for(base)` exposes `hooks()`, `hook(name)`, `data_providers`, `blueprints`, `custom_tags`, `tags`, `yaml_custom_tags`, `finalized`, and `register_tag`. The language server reads hooks only through these.
@@ -73,7 +75,9 @@ vv truss test                        # run the truss tests from any directory
 vv truss lsp validate -t schema.py -f data.yaml
 vv truss lsp start -t package.models.Base -e package.extra.Base
 vv truss lsp demo                    # self-contained editor sandbox
-vv truss lsp sandbox -p <dir>        # regenerate editor configs for a schema
+vv truss lsp sandbox -p <dir>        # regenerate editor configs for a schema.py sandbox
+vv truss lsp init -p <dir> -t package.models.Base --local   # register a store in <dir>/.vineland/settings.yaml
+vv truss editor -p <dir>             # write JSON Schemas and editor configs for a registered store
 vv interact script.py                # re-executable interactive session
 make test                            # the whole suite via pytest
 make lint                            # flake8, vulture, pylint, ruff

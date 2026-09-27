@@ -76,17 +76,33 @@ def test_int_float_bool(crew):
 	assert crew['weight']['type'] == 'number'
 	assert crew['active']['type'] == 'boolean'
 
-def test_datetime_has_date_time_format(crew):
+def test_datetime_pattern_matches_coerced_forms(crew):
 	"""
 	The datetime column is a TypeDecorator that wraps DateTime, and the
-	generator must see through the wrapper to emit the date-time format.
+	generator must see through the wrapper. It emits a pattern rather than
+	the RFC 3339 date-time format so that every form the coercing column
+	accepts, such as a space before the time and no zone, validates in the
+	editor.
 	"""
-	assert crew['started']['type'] == 'string'
-	assert crew['started']['format'] == 'date-time'
+	import re
+	prop = crew['started']
+	assert 'format' not in prop
+	pattern = re.compile(prop['pattern'])
+	for text in ('2025-10-30 10:48:56', '2025-10-30T10:48:56Z',
+			'2025-10-30T10:48:56.123+02:00', '2025-10-30 10:48',
+			'2025-10-30'):
+		assert pattern.match(text), text
+		dt.datetime.fromisoformat(text)
+	for text in ('10/30/2025', '2025-10-30 10', 'yesterday'):
+		assert not pattern.match(text), text
 
-def test_date_has_date_format(crew):
-	assert crew['founded']['type'] == 'string'
-	assert crew['founded']['format'] == 'date'
+def test_date_pattern_matches_iso_dates(crew):
+	import re
+	prop = crew['founded']
+	assert 'format' not in prop
+	pattern = re.compile(prop['pattern'])
+	assert pattern.match('2025-10-30')
+	assert not pattern.match('2025-10-30 10:48:56')
 
 def test_list_of_strings_is_array(crew):
 	assert 'array' in crew['tags']['type']
