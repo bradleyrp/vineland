@@ -164,3 +164,18 @@ def test_register_tag_after_finalization_installs_constructor():
 	schema.register_tag('!shout', 'scalar',
 		lambda constructor, node: node.value.upper())
 	assert get_yaml(base).load('!shout hello') == 'HELLO'
+
+def test_trussdb_file_backed_persists(tmp_path):
+	from vineland.truss.db import TrussDB
+	class CBase11(TrussBase):
+		pass
+	class Row11(CBase11):
+		name: str
+	table = CBase11.__tables__['row11']
+	db_fn = tmp_path / 'rows.db'
+	with TrussDB(CBase11, db_path=db_fn) as db:
+		db.add_all([Row11(name='a'), Row11(name='b')])
+		assert db.session.query(table).count() == 2
+	with TrussDB(CBase11, db_path=db_fn) as db:
+		names = sorted(r.name for r in db.session.query(table))
+	assert names == ['a', 'b']
