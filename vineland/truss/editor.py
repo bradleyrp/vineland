@@ -281,6 +281,23 @@ def _sublime_schemas(schema_map, root, folders, project_dn):
 		result[key] = globs
 	return result
 
+def _sublime_command(lsp_command, project_dn):
+	"""
+	Return the server command for a Sublime project. Sublime LSP expands
+	${project_path}, the directory of the project file, in a client command,
+	so a vv inside that directory, such as one in the project venv, is written
+	relative to it and a tracked project file does not record the path of
+	one machine. A vv elsewhere stays absolute.
+	"""
+	vv = Path(lsp_command[0])
+	# resolve the directory only, since the venv may link vv elsewhere
+	vv = vv.parent.resolve() / vv.name
+	try:
+		rel = vv.relative_to(Path(project_dn).resolve())
+	except ValueError:
+		return list(lsp_command)
+	return ['${project_path}/' + rel.as_posix()] + list(lsp_command[1:])
+
 def _update_sublime(spec, root, tags, schema_map, lsp_command):
 	"""
 	Update the existing Sublime project named by the specification in place
@@ -297,7 +314,8 @@ def _update_sublime(spec, root, tags, schema_map, lsp_command):
 	schemas = _sublime_schemas(schema_map, root, folders, project_dn)
 	truss_update_sublime_project(
 		tags, project_fn, schemas=schemas or None,
-		lsp_command=lsp_command if spec.lsp else None)
+		lsp_command=_sublime_command(lsp_command, project_dn)
+			if spec.lsp else None)
 	return project_fn
 
 def _write_sublime(spec, root, tags, schema_map, lsp_command):
@@ -330,7 +348,7 @@ def _write_sublime(spec, root, tags, schema_map, lsp_command):
 	schemas = _sublime_schemas(schema_map, root, folders, root)
 	lsp_block = {'custom-lsp': {
 		'enabled': True,
-		'command': lsp_command,
+		'command': _sublime_command(lsp_command, root),
 		'selector': 'source.yaml'}} if spec.lsp else {}
 	_deep_merge(project, {'settings': {
 		'inhibit_word_completions': True,
@@ -427,7 +445,7 @@ def _write_makefile(spec, root):
 		'data.yaml'
 	data = first if '*' not in first else 'data.yaml'
 	makefile_fn = root / 'makefile'
-	makefile_fn.write_text(makefile_s.format(data=data))
+	makefile_fn.write_text(makefile_s.format(data=data, name=spec.name))
 	return makefile_fn
 
 def write_editor_configs(spec):

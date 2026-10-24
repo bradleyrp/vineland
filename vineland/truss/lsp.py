@@ -21,6 +21,7 @@ from vineland.truss.truss import YAMLAlchemy
 from vineland.truss.truss import make_truss_document
 from vineland.truss.truss import get_natural_key
 from vineland.truss.validate import validate_loaded
+from vineland.truss.validate import validate_document
 from vineland.truss.validate import TagError
 from vineland.truss.validate import make_yaml_validator
 from vineland.truss.schema import _snake_case
@@ -97,7 +98,6 @@ def lsp_validate(*,target,filename,debug_mode=False):
 	Runs the same validation pipeline as the LSP server and prints diagnostics
 	to the terminal.
 	"""
-	from vineland.truss.validate import validate_document
 	from vineland.truss.validate import format_errors
 	state = LSPState(target=target,debug_mode=debug_mode)
 	if state.base is None:
@@ -134,6 +134,19 @@ def lsp_validate(*,target,filename,debug_mode=False):
 		print('no errors')
 
 ### UTILITY
+
+def _header_tokens(lines):
+	"""
+	Return the whitespace-delimited tokens of the first line that is not blank
+	and not a comment. Tags are matched as whole tokens rather than as
+	substrings, otherwise a tag that is a prefix of another tag matches the
+	wrong document, such as !food on a !foodlog header.
+	"""
+	for line in lines:
+		stripped = line.strip()
+		if stripped and not stripped.startswith('#'):
+			return set(line.split())
+	return set()
 
 def try_add(session, obj):
 	"""
@@ -322,6 +335,9 @@ class LSPState:
 		self.coords2to1: Any = None
 		self.do_exist_check = False
 		self.extra_indexes = []
+		# bases of the extra targets, used to validate a document whose root
+		#   is tagged by one of their tables
+		self.extra_bases = []
 		# additions for semantic hooks
 		self.extra_schemas = []
 		self.provider_data = {}
@@ -371,6 +387,7 @@ class LSPState:
 				f'quiet failure loading extra target {target}: {exc}')
 			return
 		base.__tables__  # noqa: B018
+		self.extra_bases.append(base)
 		extra_index = {}
 		for name, cls in base.__tables__.items():
 			key = getattr(cls, '__tablename__', name)
@@ -514,22 +531,27 @@ class LSPState:
 		first line that is not blank and not a comment, so a leading comment
 		does not disable the hooks. hook_name is one of Schema.HOOK_NAMES.
 		"""
-		first_line = ''
-		for line in document.lines:
-			stripped = line.strip()
-			if stripped and not stripped.startswith('#'):
-				first_line = line
-				break
-		# match tags as whole whitespace-delimited tokens rather than as
-		#   substrings, otherwise a schema tag that is a prefix of another
-		#   tag activates on the wrong document (e.g. !food matches the
-		#   !foodlog header and runs the nutrition hooks on the food log)
-		first_tokens = set(first_line.split())
+		first_tokens = _header_tokens(document.lines)
 		return [s for s in self.all_schemas
 			if s.hook('raw_parser')
 			and s.hook(hook_name)
 			and any(t.split()[0] in first_tokens
 				for t in s.yaml_custom_tags)]
+
+	def extra_base_for(self, document):
+		"""
+		Return the extra base whose table tag opens the document, or None. A
+		document rooted in a table of an extra schema, such as a settings file
+		holding one tagged row, is validated against that schema instead of the
+		primary, since the primary YAML instance does not construct its tags.
+		"""
+		tokens = _header_tokens(document.lines)
+		for base in self.extra_bases:
+			for name, cls in base.__tables__.items():
+				key = getattr(cls, '__tablename__', name)
+				if key != 'document' and f'!{key}' in tokens:
+					return base
+		return None
 
 	def _load_data_providers(self):
 		"""
@@ -1034,9 +1056,22 @@ class PullDiagnosticServer(LanguageServer):
 		#   and truss_load all check documents the same way. the tag universe is
 		#   the union across the primary and every extra target, so a document
 		#   tagged by an extra schema is not reported as an unrecognized tag
-		catalog_y,errs = validate_loaded(
-			self.state.base,data_raw,data,doc=document,
-			known_tags=self.state.known_tags)
+		# a document rooted in a table of an extra schema is validated against
+		#   that schema. no JSON Schema describes a tagged root, so its keys are
+		#   reported even when report_schema_keys defers them to LSP-yaml, and
+		#   the database stage, which covers the primary schema, is skipped
+		extra_base = self.state.extra_base_for(document)
+		report_keys = self.report_schema_keys
+		if extra_base is not None:
+			report_keys = True
+			with _quiet_yaml_warnings():
+				catalog_y,errs = validate_document(
+					document.source,extra_base,doc=document,
+					known_tags=self.state.known_tags)
+		else:
+			catalog_y,errs = validate_loaded(
+				self.state.base,data_raw,data,doc=document,
+				known_tags=self.state.known_tags)
 		reported_ids = set()
 		for err in errs:
 			# report unrecognized tags, which have no corresponding model
@@ -1075,7 +1110,7 @@ class PullDiagnosticServer(LanguageServer):
 			# report missing and invalid key errors only when
 			#   report_schema_keys is set; otherwise JSON Schema handles
 			#   these via LSP-yaml with better messages
-			if self.report_schema_keys and keys_miss:
+			if report_keys and keys_miss:
 				ii,jj,kk,ll = catalog_y.get_item_pos(path)
 				diagnostics.append(
 					types.Diagnostic(
@@ -1090,7 +1125,7 @@ class PullDiagnosticServer(LanguageServer):
 							end=types.Position(
 								line=kk,
 								character=ll))))
-			if self.report_schema_keys and keys_extra:
+			if report_keys and keys_extra:
 				for k in sorted(keys_extra):
 					try:
 						kl,kc = catalog_y.get_item_key_pos(path,k)[:2]
@@ -1140,7 +1175,7 @@ class PullDiagnosticServer(LanguageServer):
 
 		# STEP 2: enter the data into the database
 		# withhold checking database errors until you resolve exception reports
-		if not diagnostics and not has_placeholders:
+		if extra_base is None and not diagnostics and not has_placeholders:
 
 			validate_err = self.state.update_database(catalog_y=catalog_y)
 			for item in validate_err:
@@ -1510,38 +1545,89 @@ def make_sandbox(*,path,config=None,schema_file='schema.py'):
 		schemas=[SchemaSpec(target=schema_file)])
 	return write_editor_configs(spec)
 
+_DEMO_REGISTRY = """\
+# truss store registry for the demo project, read by "vv truss editor" to
+#   write the editor files. library.py is the primary target, so the language
+#   server checks keys and database constraints in data/library.yaml. the
+#   timesheet and the settings file have tagged roots that the generated JSON
+#   Schema does not describe, so those targets contribute tags only
+!truss_config
+store:
+- !truss_store
+  name: demo
+  path: .
+  schema:
+  - !truss_schema
+    target: library.py
+    files: [data/library.yaml]
+  - !truss_schema
+    target: timesheet.py
+    files: []
+  - !truss_schema
+    target: config.py
+    files: []
+"""
+
+def _module_string(path, name):
+	"""
+	Return a module-level string constant from a Python file without
+	importing it, so a schema module is not finalized in this process before
+	the editor writer loads its copy.
+	"""
+	import ast
+	tree = ast.parse(Path(path).read_text())
+	for node in tree.body:
+		if (isinstance(node, ast.Assign) and len(node.targets) == 1
+				and getattr(node.targets[0], 'id', None) == name):
+			return ast.literal_eval(node.value)
+	raise ValueError(f'no string {name} in {path}')
+
 def lsp_demo(*, path=None):
 	"""
-	Create a self-contained demo of the truss LSP.
-	Copies the DSL test schema and example data into a directory, then generates
-	configs for Sublime Text, Helix, and Neovim, plus a makefile. All paths are
-	relative so the directory can be moved freely.
+	Create a self-contained demo project for the truss language server and
+	layered settings. The project has three schemas registered in a local
+	.vineland/settings.yaml: the DSL test schema for data/library.yaml, the
+	hooks example for data/timesheet.yaml, and the settings example for
+	.demo/settings.yaml. Editor files for Sublime Text, Helix, and Neovim
+	are written from that registry. Regenerate them with "vv truss editor".
 	"""
 	import shutil
 	import tempfile
+	from vineland.truss.config import truss_finder
+	from vineland.truss.editor import spec_from_store, write_editor_configs
 	from vineland.truss.tests.settings import yaml_document_example
 	if path is None:
 		path = tempfile.mkdtemp(prefix='truss-demo-')
-	else:
-		path = str(path)
-		os.makedirs(path, exist_ok=True)
-	# copy the DSL test schema as the demo schema
-	schema_src = os.path.join(
-		os.path.dirname(__file__), 'tests', 'test_schema_dsl.py')
-	schema_fn = os.path.join(path, 'schema.py')
-	shutil.copy2(schema_src, schema_fn)
-	# write the example data
-	data_fn = os.path.join(path, 'data.yaml')
-	with open(data_fn, 'w') as fp:
-		fp.write(yaml_document_example)
-	# generate editor configs and makefile
-	make_sandbox(path=path)
+	root = Path(path).expanduser().resolve()
+	here = Path(__file__).parent
+	examples = here / 'examples'
+	(root / 'data').mkdir(parents=True, exist_ok=True)
+	(root / '.demo').mkdir(exist_ok=True)
+	(root / '.vineland').mkdir(exist_ok=True)
+	# copy the schemas; the DSL test schema is the one the suite runs
+	shutil.copy2(here / 'tests' / 'test_schema_dsl.py', root / 'library.py')
+	shutil.copy2(examples / 'mwe_hooks.py', root / 'timesheet.py')
+	shutil.copy2(examples / 'mwe_settings.py', root / 'config.py')
+	# write the documents
+	(root / 'data' / 'library.yaml').write_text(yaml_document_example)
+	(root / 'data' / 'timesheet.yaml').write_text(
+		_module_string(examples / 'mwe_hooks.py', 'yaml_text'))
+	(root / '.demo' / 'settings.yaml').write_text(
+		_module_string(examples / 'mwe_settings.py', 'yaml_text'))
+	(root / '.vineland' / 'settings.yaml').write_text(_DEMO_REGISTRY)
+	# write the editor files from the local registry
+	store = truss_finder(path=root, local_root=root)
+	write_editor_configs(spec_from_store(store))
 	# print instructions using ROOT so the user can substitute a new path
-	print(f'# STATUS vineland.truss LSP demo created at: {path}')
-	print('# USAGE validate from command line')
-	print('vv truss lsp validate -t $ROOT/schema.py -f $ROOT/data.yaml')
-	print('# USAGE paths are relative')
-	print(f'ROOT={path}')
+	print(f'# STATUS vineland.truss demo project created at: {root}')
+	print('# USAGE validate from the command line and in editors')
+	print(f'ROOT={root}')
+	print('vv truss lsp validate -t $ROOT/library.py '
+		'-f $ROOT/data/library.yaml')
+	print('vv truss lsp validate -t $ROOT/config.py '
+		'-f $ROOT/.demo/settings.yaml')
 	print('make -C $ROOT subl')
 	print('make -C $ROOT hx')
 	print('make -C $ROOT nvim')
+	print('# USAGE regenerate the editor files after a schema change')
+	print('vv truss editor -p $ROOT')

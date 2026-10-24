@@ -1315,8 +1315,10 @@ def _raise_validation_errors(errors):
 	"""
 	if os.environ.get('VINELAND_DEBUG'):
 		logger.error(format_errors(errors))
-		# re-raise the first original exception for a full traceback
-		for err in errors:
+		# re-raise the first original exception that is not a cascade on
+		#   an ancestor, for a full traceback at the failure itself
+		from vineland.truss.validate import reportable_errors
+		for err in reportable_errors(errors):
 			exc = getattr(err, 'exception', None)
 			if exc is not None and exc.get('exception') is not None:
 				raise exc['exception']

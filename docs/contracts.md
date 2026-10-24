@@ -43,7 +43,7 @@ A base is finalized the first time any of these happens: an attribute is read on
 
 ## Documents and validation
 
-- `truss_loads(text, Base)` and `truss_load(filename, Base)` return the loaded root object or raise `ValueError` whose message lists every missing key, invalid key, unrecognized tag, and construction error. Set `VINELAND_DEBUG=1` to re-raise the original exception instead. (`schema.py: truss_loads, _raise_validation_errors`)
+- `truss_loads(text, Base)` and `truss_load(filename, Base)` return the loaded root object or raise `ValueError` whose message lists every missing key, invalid key, unrecognized tag, and construction error. An ancestor that failed only because a nested row failed is left out of the message, as it is from the server's diagnostics. Set `VINELAND_DEBUG=1` to re-raise the original exception instead. (`schema.py: truss_loads, _raise_validation_errors`; `validate.py: reportable_errors`)
 - A loaded object that failed to construct is a `YAMLAlchemyPlaceHolder`, a dict subclass. `load_error(obj)` returns the reason. (`truss.py: YAMLAlchemy.from_yaml`; `schema.py: load_error`)
 - `validate_document(text, base, known_tags=known_tags_for(base))` is the shared pipeline used by `truss_loads`, `vv truss lsp validate`, and the server. (`validate.py`)
 - `TrussDB(Base, db_path=path)` opens a file-backed SQLite database, creating missing tables and never altering existing ones; without `db_path` it is in memory. Inside the context, `db.session` is the SQLAlchemy session and `db.add_all(objects)` inserts and commits. (`db.py: TrussDB`)
@@ -74,6 +74,7 @@ The server reads hooks through `schema.hooks()` and `schema.data_providers`. (`s
 - The registry is the index of projects that carry a truss schema: name, directory, schema targets, and editor options per store, and nothing an application knows about itself. It lives at `config_dir('vineland')/settings.yaml`, so a `.vineland/` directory in a project holds a project-local registry that replaces the global one for commands run in that project. Relative store paths in a local registry resolve against the project directory. (`config.py: TrussConfig, TrussStore, TrussSchema, find_config, store_root`)
 - `vv truss lsp init -p DIR -n NAME -t TARGET [-t EXTRA ...] [-f GLOB ...] [-e EDITOR ...] [--sublime-update FILE] [--local]` registers a store. `vv truss editor [-p DIR | -n NAME]` writes its editor files into the store directory: `.truss-schema*.json`, a Sublime project or an in-place update of an existing one with comments preserved, `.helix/languages.toml`, `nvim-lsp.lua`, and a `makefile`. The first target is the language server's primary and receives `--no-schema-keys`; the rest are extras. (`editor.py: write_editor_configs`; `config.py: truss_update_sublime_project`; `test_editor.py`)
 - A schema whose `files` is an empty list contributes tags but no JSON Schema, for documents whose root the generated schema does not describe. A store with `lsp: false` writes tags and schemas for LSP-yaml but no truss server command, and no Helix or Neovim files. (`editor.py: spec_from_store`)
+- In a Sublime project, a `vv` inside the directory of the project file is written as `${project_path}/...`, which Sublime LSP expands when it starts the server, so the project file names no absolute path. A `vv` elsewhere is written absolute. (`editor.py: _sublime_command`)
 - `vv truss lsp init`, `vv truss editor`, and `vv truss lsp sandbox` run from a `vineland[truss]` install; the language server commands need the `lsp` extra and import it when they run. (`truss/cli.py`; `target.py`)
 
 ## Preprocessing
@@ -86,7 +87,7 @@ The server reads hooks through `schema.hooks()` and `schema.data_providers`. (`s
 
 - Start with `vv truss lsp start -t <schema.py or package.module.Base> [-e extra ...]`. The target is a path or an import string of the form `package.module.Base`; anything else raises. `--no-schema-keys` leaves missing-key and invalid-key reporting to LSP-yaml.
 - Validate one file with `vv truss lsp validate -t ... -f data.yaml`. The `start` command has no file mode.
-- Unrecognized-tag validation spans the primary and every extra schema. Missing-key, invalid-key, and database checks apply to the primary schema only.
+- Unrecognized-tag validation spans the primary and every extra schema. Missing-key and invalid-key checks apply to the primary schema, and to a document whose first non-comment line carries a table tag of an extra schema, such as a settings file holding one tagged row, which is validated against that schema. The keys of such a document are reported even with `--no-schema-keys`, since no generated JSON Schema describes a tagged root. Database checks apply to the primary schema only. (`lsp.py: LSPState.extra_base_for`)
 - The raw tree used for completions and go-to-definition is kept per document uri. (`lsp.py: PullDiagnosticServer.data_raw_for`)
 - The sandbox generator writes `.truss-schema.json`; the server warns at the top of a document when that file is stale. Regenerate with `vv truss lsp sandbox -p <dir>`.
 

@@ -179,3 +179,36 @@ def test_trussdb_file_backed_persists(tmp_path):
 	with TrussDB(CBase11, db_path=db_fn) as db:
 		names = sorted(r.name for r in db.session.query(table))
 	assert names == ['a', 'b']
+
+def test_load_error_names_failed_child_without_cascades():
+	# a nested row missing a required key makes its parent and the document
+	#   fail too, only because the child is a placeholder; the message names
+	#   the child and leaves out those ancestors
+	from vineland.truss.schema import truss_loads
+	from vineland.truss.truss import make_truss_document
+	class CBase15(TrussBase):
+		_table_order = ['shelf15']
+	class Shelf15(CBase15):
+		name: Annotated[str, Unique]
+		book15: list["Book15"]
+	class Book15(CBase15):
+		title: str
+		shelf15: "Shelf15" = None  # pyright: ignore[reportAssignmentType]
+	CBase15.__tables__
+	make_truss_document(CBase15)
+	text = (
+		'!document\n'
+		'shelf15:\n'
+		'- !shelf15\n'
+		'  name: top\n'
+		'  book15:\n'
+		'  - !book15\n'
+		'    titel: dune\n')
+	with pytest.raises(ValueError) as info:
+		truss_loads(text, CBase15)
+	message = str(info.value)
+	assert '!book15 (path: shelf15 > 0 > book15 > 0)' in message
+	assert 'missing keys: title' in message
+	assert '!shelf15' not in message
+	assert '!document' not in message
+	assert '_sa_instance_state' not in message

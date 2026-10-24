@@ -44,6 +44,9 @@ vv truss lsp validate -t /tmp/demo/schema.py -f /tmp/demo/data.yaml
 | `mwe_hooks.py` | Line-oriented data | Semantic hooks: diagnostics, hover, code actions |
 | `mwe_jsonschema.py` | Fleet inventory | JSON Schema generation for LSP-yaml |
 | `mwe_preprocessing.py` | RefList cross-refs | Cross-referencing objects by key field |
+| `mwe_settings.py` | Settings document | Layered settings: defaults, a project-local `.demo/settings.yaml`, `DEMO_*` environment variables, command line values |
+
+`vv truss lsp demo -p <dir>` combines the DSL test schema, `mwe_hooks.py`, and `mwe_settings.py` in one project with a local registry; see the LSP sandbox section of `vineland/truss/README.md`.
 
 ## Demo mode
 

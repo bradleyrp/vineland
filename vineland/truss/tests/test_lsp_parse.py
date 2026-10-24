@@ -277,6 +277,41 @@ def test_stale_json_schema_artifact_is_flagged(server):
 		if os.path.exists(artifact):
 			os.remove(artifact)
 
+# a document whose root is one tagged row of the extra schema, as a settings
+#   file is, with a misspelled required key
+_EXTRA_ROOT_BAD_KEY_DOC = textwrap.dedent("""\
+	# a leading comment does not hide the header tag
+	!eventlog
+	nmae: boot
+""")
+
+_EXTRA_ROOT_DOC = textwrap.dedent("""\
+	!eventlog
+	name: boot
+""")
+
+def test_extra_root_document_keys_are_checked(server):
+	"""
+	A document rooted in a table of an extra schema is validated against that
+	schema. Before this the primary YAML instance parsed the unregistered tag
+	without constructing it, so a misspelled key went unreported. No JSON
+	Schema describes a tagged root, so the keys are reported even when the
+	server defers primary keys to LSP-yaml.
+	"""
+	assert not _parse(server, _EXTRA_ROOT_DOC)
+	saved = server.report_schema_keys
+	try:
+		for flag in (True, False):
+			server.report_schema_keys = flag
+			messages = [d.message for d in
+				_parse(server, _EXTRA_ROOT_BAD_KEY_DOC)]
+			assert 'missing key: name' in messages, (flag, messages)
+			assert 'invalid key: nmae' in messages, (flag, messages)
+	finally:
+		server.report_schema_keys = saved
+	# a primary document is not routed to the extra schema
+	assert not _parse(server, _VALID_DOC)
+
 def _run_all():
 	"""
 	Run every test in this module against a single server instance.
@@ -288,7 +323,8 @@ def _run_all():
 		test_extra_schema_tag_not_flagged,
 		test_unknown_tag_still_flagged_with_extras,
 		test_child_failure_reports_only_leaf,
-		test_stale_json_schema_artifact_is_flagged,]
+		test_stale_json_schema_artifact_is_flagged,
+		test_extra_root_document_keys_are_checked,]
 	with tempfile.TemporaryDirectory() as schema_dir:
 		server = _make_server(schema_dir)
 		for fn in tests:

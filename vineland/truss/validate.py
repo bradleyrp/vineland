@@ -428,13 +428,26 @@ def collect_errors(catalog,base,*,known_tags):
 		errors = filtered
 	return tag_errors + errors
 
+def reportable_errors(errors):
+	"""
+	Return the errors without cascades: ancestors whose only failure is a
+	child that was not constructed, which reports its own error. The language
+	server applies the same rule to its diagnostics. All errors are returned
+	when every one of them is a cascade, so a failure is never hidden.
+	"""
+	kept = [err for err in errors
+		if not (isinstance(err, SchemaError) and err.is_cascade
+			and not err.missing and not err.extra)]
+	return kept or list(errors)
+
 def format_errors(errors):
 	"""
 	Format a list of ValidationError objects into a human-readable multiline
-	string suitable for terminal output or exception messages.
+	string suitable for terminal output or exception messages. Cascade errors
+	on the ancestors of a failed object are left out.
 	"""
 	lines = ['validation errors in truss document:']
-	for err in errors:
+	for err in reportable_errors(errors):
 		lines.extend(err.render())
 	return '\n'.join(lines)
 

@@ -1,33 +1,38 @@
-# vineland
+# Vineland
 
-Vineland is a small toolkit for research software. Its main feature is `vineland.truss`, a schema DSL that turns annotated Python classes into SQLAlchemy models, reads and writes them as tagged YAML, validates documents, and serves a language server so the YAML can be edited with diagnostics and completions. Around that sit a few helpers for interactive debugging, shell calls, and file locking.
+Vineland is a small toolkit for research software. Its main feature is `vineland.truss`, a schema DSL that turns annotated Python classes into SQLAlchemy models, reads and writes them as tagged YAML, validates documents, and serves a language server so the YAML can be edited with diagnostics and completions. Vineland also includes some helpers for interactive debugging, shell calls, and file locking.
 
-This file is the map. Read `docs/contracts.md` for the rules that code using the package must follow, `vineland/truss/README.md` for the truss concepts and the language server, and `vineland/truss/examples/README.md` for runnable minimum working examples.
+Documentation locations:
+
+- `README.md` maps the features and locations in the code
+- [`docs/contracts.md`](docs/contracts.md) explains the rules for consumers that use Vineland
+- [`vineland/truss/README.md`](vineland/truss/README.md) explains the `vineland.truss` concept and language server
+- [`vineland/truss/examples/README.md`](vineland/truss/examples/README.md) provides runnable minimum working examples
 
 ## Layout
 
 | Path | Owns | Depends on |
 |---|---|---|
-| `vineland/__init__.py` | the public names; truss and datastore load lazily on first use | |
+| `vineland/__init__.py` | the public names, truss and datastore load lazily on first use | |
 | `vineland/interact.py` | `interact`, `debugger_click`: re-executable scripts and post-mortem debugging for the CLI | |
-| `vineland/utils.py` | `delve`, `catalog`, `classprop`, `import_remote`, `yaml_str`, small helpers | ruamel.yaml |
-| `vineland/system.py` | `basher`: run a shell command with the environment passed through | psutil |
-| `vineland/datastore.py` | `DataStore` locked file open, `NamedTemporaryFile` | oslo.concurrency (extra `truss`) |
-| `vineland/cli.py`, `vineland/__main__.py` | the `vv` command group | click |
-| `vineland/truss/schema.py` | the DSL: `TrussBase`, `Schema`, `schema_for`, markers, `truss_load`, `truss_loads`, `load_error` | truss.truss, truss.validate |
-| `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `alchemy_session` | sqlalchemy, sqlalchemy-serializer, ruamel.yaml |
+| `vineland/utils.py` | `delve`, `catalog`, `classprop`, `import_remote`, `yaml_str`, small helpers | `ruamel.yaml` |
+| `vineland/system.py` | `basher`: run a shell command with the environment passed through | `psutil` |
+| `vineland/datastore.py` | `DataStore` locked file open, `NamedTemporaryFile` | `oslo.concurrency` (extra `truss`) |
+| `vineland/cli.py`, `vineland/__main__.py` | the `vv` command group | `click` |
+| `vineland/truss/schema.py` | the DSL: `TrussBase`, `Schema`, `schema_for`, markers, `truss_load`, `truss_loads`, `load_error` | `truss.truss`, `truss.validate` |
+| `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `alchemy_session` | `sqlalchemy`, `sqlalchemy-serializer`, `ruamel.yaml` |
 | `vineland/truss/validate.py` | document validation shared by `truss_load`, the CLI, and the server: `validate_document`, `collect_errors`, `known_tags_for`, error classes | |
 | `vineland/truss/settings.py` | layered settings (`resolve_settings`, `load_settings`, `save_settings`), `load_context`, editor config templates | |
-| `vineland/truss/config.py` | the store registry at `config_dir('vineland')`, global or project-local: `TrussConfig`, `TrussStore`, `TrussSchema`, `truss_finder`, `truss_store_init`, `truss_update_sublime_project` | json-five |
+| `vineland/truss/config.py` | the store registry at `config_dir('vineland')`, global or project-local: `TrussConfig`, `TrussStore`, `TrussSchema`, `truss_finder`, `truss_store_init`, `truss_update_sublime_project` | `json-five` |
 | `vineland/truss/editor.py` | `write_editor_configs`, `spec_from_store`: JSON Schemas and Sublime, Helix, and Neovim files for a store | |
-| `vineland/truss/target.py` | `get_truss_target`: load a base from a schema.py path or an import string without importing pygls | |
+| `vineland/truss/target.py` | `get_truss_target`: load a base from a schema.py path or an import string without importing `pygls` | |
 | `vineland/truss/preprocess.py` | `resolve_refs`, `expand_plain_lists`, `resolve_join_refs` for raw documents | |
 | `vineland/truss/jsonschema.py` | `generate_json_schema` for LSP-yaml | |
 | `vineland/truss/db.py` | `TrussDB` upsert and query wrapper | |
-| `vineland/truss/lsp.py` | the language server, `vv truss lsp start`, `validate`, and `demo`, `make_sandbox` | pygls (extra `lsp`) |
+| `vineland/truss/lsp.py` | the language server, `vv truss lsp start`, `validate`, and `demo`, `make_sandbox` | `pygls` (extra `lsp`) |
 | `vineland/truss/cli.py` | `vv truss` command group | |
 | `vineland/truss/examples/` | runnable MWEs, each also generates an editor sandbox | |
-| `vineland/truss/tests/`, `vineland/tests/` | the test suite | pytest (extra `test`) |
+| `vineland/truss/tests/`, `vineland/tests/` | the test suite | `pytest` (extra `test`) |
 
 ## Public API
 
@@ -66,21 +71,29 @@ dependencies = ["vineland[truss]>=0.2"]
 vineland = { path = "/absolute/path/to/vineland", editable = true }
 ```
 
-Releases are git tags of the form `v0.2.0`; `setuptools_scm` derives `vineland.__version__` from the nearest tag, so the version reported by an editable install reflects the checked-out commit. A project that should not follow the working tree can pin a tag instead: `vineland[truss] @ git+https://github.com/bradleyrp/vineland.git@v0.2.0`.
+Releases are git tags of the form `v0.2.0` and `setuptools_scm` derives `vineland.__version__` from the nearest tag, so the version reported by an editable install reflects the checked-out commit. A project that should not follow the working tree can pin a tag instead: `vineland[truss] @ git+https://github.com/bradleyrp/vineland.git@v0.2.0`.
 
 ## Commands
 
 ``` bash
-vv truss test                        # run the truss tests from any directory
+# run the truss tests from any directory
+vv truss test
 vv truss lsp validate -t schema.py -f data.yaml
 vv truss lsp start -t package.models.Base -e package.extra.Base
-vv truss lsp demo                    # self-contained editor sandbox
-vv truss lsp sandbox -p <dir>        # regenerate editor configs for a schema.py sandbox
-vv truss lsp init -p <dir> -t package.models.Base --local   # register a store in <dir>/.vineland/settings.yaml
-vv truss editor -p <dir>             # write JSON Schemas and editor configs for a registered store
-vv interact script.py                # re-executable interactive session
-make test                            # the whole suite via pytest
-make lint                            # flake8, vulture, pylint, ruff
+# demo project: three schemas, a settings file, and editor files
+vv truss lsp demo -p <dir>
+# regenerate editor configs for a schema.py sandbox
+vv truss lsp sandbox -p <dir>
+# register a store in <dir>/.vineland/settings.yaml
+vv truss lsp init -p <dir> -t package.models.Base --local
+# write JSON Schemas and editor configs for a registered store
+vv truss editor -p <dir>
+# re-executable interactive session
+vv interact script.py
+# the whole suite via pytest
+make test
+# flake8, vulture, pylint, ruff
+make lint
 ```
 
 ## Style

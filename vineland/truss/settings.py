@@ -33,9 +33,10 @@ subl_conf_def = {
 				'selector': 'source.yaml'}}}}
 
 # makefile for an LSP sandbox
+# the name is the one the writer gave the sublime project, which can differ
+#   from the directory name, as in the demo project
 makefile_s = """\
-CURRENT_DIR := $(shell pwd)
-NAME := $(notdir $(CURRENT_DIR))
+NAME := {name}
 DATA ?= {data}
 .PHONY: subl hx nvim
 define WORKSPACE_FILE
@@ -114,6 +115,13 @@ vim.keymap.set('n', ']d', vim.diagnostic.goto_next, {{ desc = 'next diagnostic' 
 vim.keymap.set('n', '[d', vim.diagnostic.goto_prev, {{ desc = 'previous diagnostic' }})
 vim.keymap.set('n', '<leader>e', vim.diagnostic.open_float, {{ desc = 'show diagnostic' }})
 vim.keymap.set('n', '<leader>q', vim.diagnostic.setloclist, {{ desc = 'list diagnostics' }})
+-- lsp keybindings for the remaining server features. <leader>a opens the
+--   code action menu for the cursor line or the visual selection, K shows
+--   hover, and gd jumps from a key to its schema definition. neovim 0.11
+--   also maps gra (code action) and <C-]> (definition) by default
+vim.keymap.set({{ 'n', 'x' }}, '<leader>a', vim.lsp.buf.code_action, {{ desc = 'code action' }})
+vim.keymap.set('n', 'K', vim.lsp.buf.hover, {{ desc = 'hover' }})
+vim.keymap.set('n', 'gd', vim.lsp.buf.definition, {{ desc = 'go to definition' }})
 -- always show the error margin so text does not shift when they change
 vim.opt.signcolumn = "yes"
 -- do not auto-select the first completion item
@@ -305,13 +313,27 @@ def _field_types(model):
 			ann = getattr(cls, '__annotations__', {}).get(field_name)
 			if ann is not None:
 				break
+		inner = _scalar_annotation(ann)
 		kind = str
 		for candidate in (bool, int, float):
-			if ann is candidate or (
-				isinstance(ann, str) and ann == candidate.__name__):
+			if inner is candidate or (
+				isinstance(inner, str) and inner == candidate.__name__):
 				kind = candidate
 		result[field_name] = kind
 	return result
+
+def _scalar_annotation(ann):
+	"""
+	Return the type inside an optional or Annotated annotation, so that
+	int | None, Annotated[int, ...], and Annotated[int | None, ...] | None
+	all give int.
+	"""
+	from typing import Annotated, get_args, get_origin
+	from vineland.truss.schema import _unwrap_optional
+	inner, _ = _unwrap_optional(ann)
+	if get_origin(inner) is Annotated:
+		inner, _ = _unwrap_optional(get_args(inner)[0])
+	return inner
 
 def scan_env(app_name, model):
 	"""

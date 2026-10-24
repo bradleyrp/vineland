@@ -107,7 +107,8 @@ def validate_cli(*,target,filename,debug_mode):
 	help='Directory for the demo. Uses a temp directory if omitted.')
 def demo_cli(*,path):
 	"""
-	Create a self-contained demo of the truss LSP for Sublime Text.
+	Create a self-contained demo project for the truss language server and
+	layered settings, with editor files for Sublime Text, Helix, and Neovim.
 	"""
 	from vineland.truss.lsp import lsp_demo
 	return lsp_demo(path=path)
@@ -196,13 +197,23 @@ def init_cli(path,*,name,targets,files,editors,sublime_update,local):
 def sandbox_cli(*,path,name) -> None:
 	"""
 	Regenerate the editor configuration of a single-schema sandbox whose
-	schema.py sits in its directory. Use "vv truss editor" for a registered
-	store with several targets.
+	schema.py sits in its directory. The directory is the path, or the
+	working directory when omitted, and needs no registration. A name looks
+	the directory up in the store registry instead. Use "vv truss editor"
+	for a registered store with several targets.
 	"""
 	from vineland.truss.lsp import make_sandbox
-	store = truss_finder(name=name,path=path,
-		local_root=path or os.getcwd())
-	make_sandbox(path=str(store._truss_root))
+	if name is not None:
+		store = truss_finder(name=name,local_root=path or os.getcwd())
+		root = Path(store._truss_root)
+	else:
+		root = Path(path or os.getcwd()).expanduser().resolve()
+	if not (root / 'schema.py').is_file():
+		hint = ''
+		if (root / '.vineland' / 'settings.yaml').is_file():
+			hint = f'; {root} has a local registry, use "vv truss editor"'
+		raise click.UsageError(f'no schema.py in {root}{hint}')
+	make_sandbox(path=str(root))
 
 @cli_group.command('editor')
 @click.help_option('-h','--help')

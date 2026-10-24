@@ -241,3 +241,84 @@ def test_unknown_editor_rejected(tmp_path, bad):
 		schema=[TrussSchema(target='schema.py')])
 	with pytest.raises(ValueError, match='unknown editors'):
 		spec_from_store(store)
+
+def test_sandbox_command_without_registry(tmp_path):
+	# a sandbox from demo or --sandbox is never registered, so the command
+	#   must regenerate it from its directory alone
+	root = tmp_path / 'box'
+	root.mkdir()
+	shutil.copy2(_SCHEMA, root / 'schema.py')
+	from vineland.truss.tests.settings import yaml_document_example
+	(root / 'data.yaml').write_text(yaml_document_example)
+	home = tmp_path / 'home'
+	home.mkdir()
+	result = _vv(tmp_path, home, 'lsp', 'sandbox', '-p', str(root))
+	assert result.returncode == 0, result.stderr
+	for name in ('.truss-schema.json', 'nvim-lsp.lua', 'makefile'):
+		assert (root / name).exists(), f'missing {name}'
+	assert (root / 'data.yaml').read_text() == yaml_document_example
+	# the working directory is the default
+	(root / 'nvim-lsp.lua').unlink()
+	result = _vv(root, home, 'lsp', 'sandbox')
+	assert result.returncode == 0, result.stderr
+	assert (root / 'nvim-lsp.lua').exists()
+	# a directory without schema.py is rejected
+	empty = tmp_path / 'empty'
+	empty.mkdir()
+	result = _vv(tmp_path, home, 'lsp', 'sandbox', '-p', str(empty))
+	assert result.returncode != 0
+	assert 'no schema.py' in result.stderr
+
+def test_demo_project(tmp_path):
+	# the demo writes a project with a local registry and three schema
+	#   targets, and its documents validate against their schemas
+	root = tmp_path / 'demo'
+	home = tmp_path / 'home'
+	home.mkdir()
+	result = _vv(tmp_path, home, 'lsp', 'demo', '-p', str(root))
+	assert result.returncode == 0, result.stderr
+	for name in ('library.py', 'timesheet.py', 'config.py',
+			'data/library.yaml', 'data/timesheet.yaml',
+			'.demo/settings.yaml', '.vineland/settings.yaml',
+			'.truss-schema.json', 'demo.sublime-project',
+			'nvim-lsp.lua', 'makefile'):
+		assert (root / name).exists(), f'missing {name}'
+	# the makefile opens the project file the writer named after the store,
+	#   not after the directory
+	result = subprocess.run(['make', '-n', 'subl'], cwd=str(root),
+		capture_output=True, text=True, timeout=60)
+	assert result.returncode == 0, result.stderr
+	assert 'subl -n demo.sublime-project' in result.stdout
+	nvim = (root / 'nvim-lsp.lua').read_text()
+	for target in ('library.py', 'timesheet.py', 'config.py'):
+		assert target in nvim
+	for target, doc in (('library.py', 'data/library.yaml'),
+			('config.py', '.demo/settings.yaml')):
+		result = _vv(root, home, 'lsp', 'validate',
+			'-t', str(root / target), '-f', str(root / doc))
+		assert result.returncode == 0, result.stderr
+		assert 'no errors' in result.stdout
+	# the registry regenerates the same files, and the single-schema
+	#   sandbox command points to it
+	(root / 'nvim-lsp.lua').unlink()
+	result = _vv(root, home, 'editor')
+	assert result.returncode == 0, result.stderr
+	assert (root / 'nvim-lsp.lua').exists()
+	result = _vv(root, home, 'lsp', 'sandbox')
+	assert result.returncode != 0
+	assert 'vv truss editor' in result.stderr
+	# nothing is written to the home directory
+	assert not (home / '.config').exists()
+
+def test_sublime_command_relative_to_project(tmp_path):
+	# a vv inside the project directory is written with ${project_path},
+	#   which Sublime LSP expands, so the tracked file names no machine path
+	from vineland.truss.editor import _sublime_command
+	project = tmp_path / 'proj'
+	(project / '.venv' / 'bin').mkdir(parents=True)
+	args = ['truss', 'lsp', 'start', '-t', 'pkg.models.Base']
+	inside = [str(project / '.venv' / 'bin' / 'vv')] + args
+	assert _sublime_command(inside, project) == \
+		['${project_path}/.venv/bin/vv'] + args
+	outside = [str(tmp_path / 'elsewhere' / 'vv')] + args
+	assert _sublime_command(outside, project) == outside

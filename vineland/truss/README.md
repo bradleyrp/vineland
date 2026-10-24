@@ -9,7 +9,7 @@ The `vineland.truss` (truss) module provides a simple method for using a domain-
 ## Tests
 
 - Run the whole suite with `make test` or `pytest vineland` from the repository, or the truss tests alone with `vv truss test` from any directory.
-- The [LSP sandbox](#lsp-sandbox) instructions provide a self-contained test of LSP features which can be reviewed with `vv truss lsp demo`.
+- The [LSP sandbox](#lsp-sandbox) instructions provide a self-contained test of the LSP features and the layered settings which can be reviewed with `vv truss lsp demo`.
 - The rules the package promises are collected in `docs/contracts.md` at the repository root.
 
 ### Use cases
@@ -306,28 +306,35 @@ The same validation pipeline is available without the LSP via `vv truss lsp vali
 
 ## LSP sandbox
 
-The truss module includes an LSP server for validating YAML documents in Sublime Text, Helix, and Neovim. The `demo` command creates a self-contained directory with a schema, example data, and editor configurations:
-
-``` bash
-vv truss lsp demo
-```
-
-This creates a temporary directory with `schema.py`, `data.yaml`, editor configs (`.sublime-project`, `.helix/languages.toml`, `nvim-lsp.lua`), and a `makefile`. To open in an editor:
-
-``` bash
-cd <demo_path>
-make subl   # sublime text
-make hx     # helix
-make nvim   # neovim
-```
-
-To create the demo at a specific location instead of a temp directory:
+The truss module includes an LSP server for validating YAML documents in Sublime Text, Helix, and Neovim. The `demo` command creates a self-contained project that exercises the language server and the layered settings together:
 
 ``` bash
 vv truss lsp demo -p ~/worker/my-demo
 ```
 
-All paths in the generated editor configs are relative, so the directory can be moved freely. If the Python venv moves, regenerate the project files with `vv truss lsp sandbox -p <path>`. A project with several schema targets or an existing Sublime project registers a store and uses `vv truss editor` instead; see the registry section below.
+Without `-p` the project goes to a temporary directory. It contains:
+
+| Path | Content | Features |
+|---|---|---|
+| `library.py`, `data/library.yaml` | the DSL test schema and its example document, the primary target | key and tag diagnostics, database constraint diagnostics, tag completion with templates, join table value completion, go-to-definition |
+| `timesheet.py`, `data/timesheet.yaml` | a copy of `examples/mwe_hooks.py` and its data, an extra target | hook diagnostics, hover, code actions |
+| `config.py`, `.demo/settings.yaml` | a copy of `examples/mwe_settings.py` and a settings file for an application named `demo`, an extra target | key and tag diagnostics, tag completion |
+| `.vineland/settings.yaml` | a local registry listing the three targets | |
+| `demo.sublime-project`, `.helix/languages.toml`, `nvim-lsp.lua`, `makefile`, `.truss-schema.json` | editor files written from the registry | |
+
+To open the primary document in an editor:
+
+``` bash
+make -C ~/worker/my-demo subl   # sublime text
+make -C ~/worker/my-demo hx     # helix
+make -C ~/worker/my-demo nvim   # neovim
+```
+
+In Neovim, `]d` and `[d` move between diagnostics, `\e` shows the full message, `\q` lists all of them, `\a` opens the code actions for the line, `K` shows hover, `gd` jumps to the schema, and typing `- !` on a new line offers tag completions. The other documents open with `nvim -u nvim-lsp.lua data/timesheet.yaml` from the project directory.
+
+A document whose first line carries a table tag of an extra target, as `.demo/settings.yaml` does with `!demo_config`, is validated against that target, so a misspelled settings key is reported in the editor. The database checks apply to the primary target only.
+
+Paths to the schemas are relative inside the project, so the directory can be moved freely. The editor files name the `vv` of the environment that wrote them, so if the Python venv moves, regenerate them with `vv truss editor -p <path>`, which reads the local registry. A sandbox from an example's `--sandbox` flag has a single `schema.py` and no registry, and `vv truss lsp sandbox -p <path>` regenerates it.
 
 The sandbox includes a generated `.truss-schema.json`, a JSON Schema that LSP-yaml and yaml-language-server use for tag and key validation in Sublime Text and Helix. It is a static snapshot of the schema, so editing the schema without regenerating it leaves those editors validating against stale tags and keys. Since the truss LSP server reads the schema live, it compares the live schema against the sibling `.truss-schema.json` and warns at the top of the document when they drift, so a stale artifact does not fail silently. Regenerate with `vv truss lsp sandbox -p <path>` to clear the warning. To keep the truss server and the JSON Schema from reporting the same key errors twice, the generated Sublime and Helix configurations run the truss server with `--no-schema-keys`, which leaves missing-key and invalid-key reporting to LSP-yaml.
 

@@ -66,3 +66,32 @@ def test_config_dir_prefers_local_and_replaces_global(monkeypatch, tmp_path):
 	assert inst.label is None
 	assert get_config_path('sapp', local_root=project).parent == \
 		project / '.sapp'
+
+_FRESH_ENV_SCRIPT = '''
+from typing import Annotated
+from vineland.truss.schema import TrussBase, Desc
+from vineland.truss.settings import resolve_settings
+class FBase(TrussBase):
+	pass
+class FConfig(FBase):
+	__tablename__ = 'f_config'
+	port: Annotated[int | None, Desc('a port')] = None
+	ratio: float | None = None
+	verbose: Annotated[bool | None, Desc('a flag')] = None
+inst = resolve_settings('fapp', FBase, FConfig)
+assert inst.port == 8080 and isinstance(inst.port, int), repr(inst.port)
+assert inst.ratio == 0.5, repr(inst.ratio)
+assert inst.verbose is True, repr(inst.verbose)
+'''
+
+def test_env_coerced_before_finalization(tmp_path):
+	# in a fresh interpreter the model is not finalized when the environment
+	#   is scanned, so the types come from optional and Annotated annotations
+	import os
+	import sys
+	import subprocess
+	env = dict(os.environ, HOME=str(tmp_path), FAPP_PORT='8080',
+		FAPP_RATIO='0.5', FAPP_VERBOSE='yes')
+	result = subprocess.run([sys.executable, '-c', _FRESH_ENV_SCRIPT],
+		env=env, capture_output=True, text=True, timeout=60)
+	assert result.returncode == 0, result.stderr
