@@ -352,6 +352,19 @@ Every application built on truss keeps its configuration under one directory ret
 
 vineland's own registry follows the same rule with the application name `vineland`, so `~/.config/vineland/settings.yaml` is the global registry and `<project>/.vineland/settings.yaml` is a project-local one that can be committed with the project. The registry is an index: it records the name, directory, schema targets, and editor options of each store, and nothing an application knows about itself. Application settings belong in the application's own file.
 
+### Application helpers
+
+`vineland.truss.app` packages the steps an application repeats on every run. `find_app_root(app_name, start=None)` searches from the working directory upward for a `.<app_name>/` directory, so a command run from any subdirectory of a project reads the project's settings. `load_app_settings(app_name, Base, Model, defaults=, cli=, start=)` finds the root and calls `resolve_settings` for it, and returns an `AppSettings` with the model instance as `settings`, the project `root` or `None`, and the settings file `path` that applies. `AppSettings.resolve_path(value)` turns a relative path setting such as `workspace: data` into an absolute path under the root. `load_workspace(Base, directory, pattern='*.yaml')` loads every matching file as a truss document, calling `make_truss_document` first when no caller has, and returns a `Workspace` whose `rows(table)` lists the top-level rows of a table across the files. The `ref/scaffold` branch is an application built on these helpers.
+
+``` python
+from vineland import load_app_settings, load_workspace
+
+app = load_app_settings('myapp', ConfigBase, MyappConfig,
+	defaults={'workspace': 'data'}, cli={'max_rows': max_rows})
+workspace = load_workspace(Base, app.resolve_path(app.settings.workspace))
+experiments = workspace.rows('experiment')
+```
+
 ## Registry and editor configuration
 
 A store is a directory whose YAML files are validated by one or more schema targets. Register one with `vv truss lsp init`:

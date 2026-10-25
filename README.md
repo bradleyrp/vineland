@@ -23,6 +23,7 @@ Documentation locations:
 | `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `alchemy_session` | `sqlalchemy`, `sqlalchemy-serializer`, `ruamel.yaml` |
 | `vineland/truss/validate.py` | document validation shared by `truss_load`, the CLI, and the server: `validate_document`, `collect_errors`, `known_tags_for`, error classes | |
 | `vineland/truss/settings.py` | layered settings (`resolve_settings`, `load_settings`, `save_settings`), `load_context`, editor config templates | |
+| `vineland/truss/app.py` | application helpers over the settings and documents: `find_app_root`, `load_app_settings`, `AppSettings`, `load_workspace`, `Workspace`, `ensure_truss_document` | |
 | `vineland/truss/config.py` | the store registry at `config_dir('vineland')`, global or project-local: `TrussConfig`, `TrussStore`, `TrussSchema`, `truss_finder`, `truss_store_init`, `truss_update_sublime_project` | `json-five` |
 | `vineland/truss/editor.py` | `write_editor_configs`, `spec_from_store`: JSON Schemas and Sublime, Helix, and Neovim files for a store | |
 | `vineland/truss/target.py` | `get_truss_target`: load a base from a schema.py path or an import string without importing `pygls` | |
@@ -41,6 +42,7 @@ Everything below is importable from `vineland`. Deep imports from `vineland.trus
 - Schema definition: `TrussBase`, `Schema`, `schema_for`, `Unique`, `MaxLen`, `RefList`, `Desc`, `Now`, `Annotated`, `validates`
 - Documents: `make_truss_document`, `truss_load`, `truss_loads`, `load_error`, `inspect_models`, `truss_yaml` (alias of `get_yaml`), `make_isolated_yaml`, `YAMLAlchemy`, `truss_base`
 - Settings: `resolve_settings`, `load_settings`, `save_settings`, `config_dir`, `get_config_path`, `list_env`, `register_path_representer`, `load_context`, `get_load_context`, `read_config`, `write_config`
+- Applications: `find_app_root`, `load_app_settings`, `AppSettings`, `load_workspace`, `Workspace`, `ensure_truss_document`
 - Helpers: `interact`, `debugger_click`, `basher`, `delve`, `delvetry`, `delveset`, `catalog`, `classprop`, `import_remote`, `yaml_str`, `datastore`, `NamedTemporaryFile`
 
 The `Schema` object reached through `schema_for(base)` exposes `hooks()`, `hook(name)`, `data_providers`, `blueprints`, `custom_tags`, `tags`, `yaml_custom_tags`, `finalized`, and `register_tag`. The language server reads hooks only through these.

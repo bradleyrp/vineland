@@ -74,6 +74,13 @@ _LAZY = {
 	'list_env': ('vineland.truss.settings', 'list_env'),
 	'read_config': ('vineland.truss.config', 'read_config'),
 	'write_config': ('vineland.truss.config', 'write_config'),
+	# features: application helpers
+	'find_app_root': ('vineland.truss.app', 'find_app_root'),
+	'load_app_settings': ('vineland.truss.app', 'load_app_settings'),
+	'AppSettings': ('vineland.truss.app', 'AppSettings'),
+	'load_workspace': ('vineland.truss.app', 'load_workspace'),
+	'Workspace': ('vineland.truss.app', 'Workspace'),
+	'ensure_truss_document': ('vineland.truss.app', 'ensure_truss_document'),
 }
 
 if TYPE_CHECKING:
@@ -109,6 +116,12 @@ if TYPE_CHECKING:
 	from .truss.settings import list_env
 	from .truss.config import read_config
 	from .truss.config import write_config
+	from .truss.app import find_app_root
+	from .truss.app import load_app_settings
+	from .truss.app import AppSettings
+	from .truss.app import load_workspace
+	from .truss.app import Workspace
+	from .truss.app import ensure_truss_document
 
 def __getattr__(name):
 	"""
@@ -176,6 +189,13 @@ __all__ = [
 	'list_env',
 	'read_config',
 	'write_config',
+	# features: application helpers
+	'find_app_root',
+	'load_app_settings',
+	'AppSettings',
+	'load_workspace',
+	'Workspace',
+	'ensure_truss_document',
 ]
 
 # a library should not configure logging. the CLI entry point in cli.py calls
