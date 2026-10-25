@@ -57,6 +57,8 @@ make install                        # local venv with truss, lsp, and test
 make develop                        # adds the linters and type checkers
 ```
 
+`make install` installs into `./.venv` even when another environment is active, because the makefile passes `--python .venv/bin/python` to uv, which otherwise prefers `VIRTUAL_ENV`.
+
 Python 3.14 or later is required. The DSL reads class annotations at finalization through the deferred evaluation of PEP 649. Relationship targets are written as quoted class names such as `list["Article"]`.
 
 ## Using vineland from another project

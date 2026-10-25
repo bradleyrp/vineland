@@ -79,7 +79,7 @@ EXTRAS ?= truss,lsp,test
 INSTALL_SPEC = $(if $(EXTRAS),'.[$(EXTRAS)]','.')
 install: $(LOCAL_VENV) $(LOCAL_VENV)/etc/profile.sh
 	@if [ -x "$$(command -v uv)" ]; then \
-		set -x; uv pip install -U -e $(INSTALL_SPEC); \
+		set -x; uv pip install --python $(LOCAL_VENV)/bin/python -U -e $(INSTALL_SPEC); \
 	else \
 		source ./$(LOCAL_VENV)/bin/activate && \
 		python -m ensurepip --default-pip && \
