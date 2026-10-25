@@ -18,6 +18,7 @@ with its comments preserved.
 import os
 import sys
 import copy
+import shlex
 import json
 import logging
 import importlib
@@ -473,17 +474,19 @@ def nvim_command(files, cwd=None):
 			'nvim-lsp.lua files: ' + ', '.join(sorted(map(str, inits))))
 	return ['nvim', '-u', str(inits.pop()), *map(str, files)]
 
-def _write_makefile(spec, root):
+def _write_makefile(spec, root, vv_abs):
 	"""
 	Write the makefile that opens the store in each editor and return its
 	path. The data file it opens is the first glob of the first schema when
-	that names one file, otherwise data.yaml.
+	that names one file, otherwise data.yaml. The vv-nvim target runs the
+	vv of the environment that wrote the makefile, as the editor files do.
 	"""
 	first = spec.schemas[0].files[0] if spec.schemas[0].files else \
 		'data.yaml'
 	data = first if '*' not in first else 'data.yaml'
 	makefile_fn = root / 'makefile'
-	makefile_fn.write_text(makefile_s.format(data=data, name=spec.name))
+	makefile_fn.write_text(makefile_s.format(
+		data=data, name=spec.name, vv=shlex.quote(vv_abs)))
 	return makefile_fn
 
 def write_editor_configs(spec):
@@ -514,7 +517,7 @@ def write_editor_configs(spec):
 		written['nvim'] = _write_nvim(root, vv_abs, lsp_args)
 	terminal = {'helix', 'nvim'} & set(spec.editors)
 	if terminal and spec.lsp and not spec.sublime_update:
-		written['makefile'] = _write_makefile(spec, root)
+		written['makefile'] = _write_makefile(spec, root, vv_abs)
 	logger.info(f'editor configuration ready at {root}')
 	logger.info(
 		f'manual test: cd {root} && {" ".join([vv_abs] + lsp_args)}')

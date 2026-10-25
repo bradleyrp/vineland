@@ -289,6 +289,14 @@ def test_demo_project(tmp_path):
 		capture_output=True, text=True, timeout=60)
 	assert result.returncode == 0, result.stderr
 	assert 'subl -n demo.sublime-project' in result.stdout
+	# the neovim targets open the primary document with the init directly
+	#   and through vv truss nvim
+	for target, expect in (('nvim', 'nvim -u nvim-lsp.lua data/library.yaml'),
+			('vv-nvim', 'truss nvim data/library.yaml')):
+		result = subprocess.run(['make', '-n', target], cwd=str(root),
+			capture_output=True, text=True, timeout=60)
+		assert result.returncode == 0, result.stderr
+		assert expect in result.stdout, result.stdout
 	nvim = (root / 'nvim-lsp.lua').read_text()
 	for target in ('library.py', 'timesheet.py', 'config.py'):
 		assert target in nvim

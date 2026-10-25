@@ -15,6 +15,7 @@ def make_example_sandbox(mwe_file, yaml_text, path):
 		fp.write(yaml_text)
 	make_sandbox(path=path)
 	print(f'sandbox ready at: {path}')
+	print(f'  nvim -u {path}/nvim-lsp.lua {path}/data.yaml')
 	print(f'  vv truss nvim {path}/data.yaml')
 	print(f'  make -C {path} subl')
 	print(f'  make -C {path} hx')

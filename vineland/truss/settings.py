@@ -38,7 +38,7 @@ subl_conf_def = {
 makefile_s = """\
 NAME := {name}
 DATA ?= {data}
-.PHONY: subl hx nvim
+.PHONY: subl hx nvim vv-nvim
 define WORKSPACE_FILE
 {{
 	"expanded_folders":
@@ -56,6 +56,8 @@ hx:
 	hx $(DATA)
 nvim:
 	nvim -u nvim-lsp.lua $(DATA)
+vv-nvim:
+	{vv} truss nvim $(DATA)
 """
 
 # helix per-project LSP configuration template
