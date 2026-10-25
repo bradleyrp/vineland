@@ -7,11 +7,12 @@ this vineland, and test the rename on its own.
 
 The clone goes in a directory with no vineland beside it, and the rename
 links it to this checkout through vv truss rename-app, so its tests run
-against the working tree, not a release, and the link is tested too. Its tests include the editor feature
-checks, which fail when vineland.truss.lspcheck.FEATURES lists a feature
-the scaffold does not demonstrate, so this test also keeps the scaffold in
-step with the demo project. The clone is renamed with rename_app before it
-is installed, so the test also covers a renamed project.
+against the working tree, not a release, and the link is tested too. The
+clone is renamed before it is installed, so the test also covers a renamed
+project. Its tests include the editor feature checks, which fail when
+vineland.truss.lspcheck.FEATURES lists a feature the scaffold does not
+demonstrate, so this test also keeps the scaffold in step with the demo
+project.
 
 The branch is cloned from the repository that holds this checkout, or from
 VINELAND_SCAFFOLD_REPO when that is set. The test is skipped when git, make,
