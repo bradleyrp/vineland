@@ -1568,6 +1568,47 @@ store:
     files: []
 """
 
+# the edits that exercise each language server feature in the demo project,
+#   checked by vineland.truss.lspcheck against the same feature list as the
+#   ref/scaffold application. paths are relative to the demo directory
+DEMO_FEATURE_SPEC = {
+	'target': 'library.py',
+	'extras': ['timesheet.py', 'config.py'],
+	'checks': {
+		'key_diagnostic': {'file': 'data/library.yaml',
+			'replace': ['  name: Alice', '  nmae: Alice'],
+			'expect': 'invalid key: nmae'},
+		'tag_diagnostic': {'file': 'data/library.yaml',
+			'replace': ['- !tag\n  name: python', '- !tagg\n  name: python'],
+			'expect': 'unrecognized tag'},
+		'unique_diagnostic': {'file': 'data/library.yaml',
+			'replace': ['name: Bob', 'name: Alice'],
+			'expect': 'UNIQUE constraint failed: author.name'},
+		'reference_diagnostic': {'file': 'data/library.yaml',
+			'replace': ['article: Using DSLs', 'article: Using DSL'],
+			'expect': "cannot find article where title='Using DSL'"},
+		'hook_diagnostic': {'file': 'data/timesheet.yaml',
+			'expect': "unknown task: 'debugging'"},
+		'document_hook_diagnostic': {'file': 'data/timesheet.yaml',
+			'expect': 'total: 10.5h'},
+		'settings_key_diagnostic': {'file': '.demo/settings.yaml',
+			'replace': ['author: Ada', 'auther: Ada'],
+			'expect': 'invalid key: auther'},
+		'tag_completion': {'file': 'data/library.yaml',
+			'append': '- !', 'line': '- !', 'expect': '!author'},
+		'value_completion': {'file': 'data/library.yaml',
+			'replace': ['article: SQLAlchemy 2.0', 'article: '],
+			'line': 'article: ', 'expect': 'Using DSLs'},
+		'definition': {'file': 'data/library.yaml',
+			'line': 'title: SQLAlchemy 2.0', 'expect': 'library.py'},
+		'hover': {'file': 'data/timesheet.yaml',
+			'line': 'coding 4', 'expect': '$150/h x 4.0h'},
+		'code_action': {'file': 'data/timesheet.yaml',
+			'line': 'debugging 3',
+			'expect': "Remove unknown task 'debugging'"},
+	},
+}
+
 def _module_string(path, name):
 	"""
 	Return a module-level string constant from a Python file without

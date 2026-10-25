@@ -31,6 +31,7 @@ Documentation locations:
 | `vineland/truss/jsonschema.py` | `generate_json_schema` for LSP-yaml | |
 | `vineland/truss/db.py` | `TrussDB` upsert and query wrapper | |
 | `vineland/truss/lsp.py` | the language server, `vv truss lsp start`, `validate`, and `demo`, `make_sandbox` | `pygls` (extra `lsp`) |
+| `vineland/truss/lspcheck.py` | `FEATURES` and `run_feature_checks`: checks that a project demonstrates every language server feature, used for the demo and `ref/scaffold` | `pygls` (extra `lsp`) |
 | `vineland/truss/cli.py` | `vv truss` command group | |
 | `vineland/truss/examples/` | runnable MWEs, each also generates an editor sandbox | |
 | `vineland/truss/tests/`, `vineland/tests/` | the test suite | `pytest` (extra `test`) |

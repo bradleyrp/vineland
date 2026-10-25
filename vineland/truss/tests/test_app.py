@@ -25,11 +25,17 @@ class AppCfgConfig(AppCfgBase):
 	max_rows: Annotated[int | None, Desc('rows to show')] = None
 
 class AppWsBase(TrussBase):
-	_table_order = ['app_shelf']
+	_table_order = ['app_genre', 'app_shelf', 'app_genre_app_shelf']
+
+class AppGenre(AppWsBase):
+	name: Annotated[str, Unique, MaxLen(80)]
+	app_shelf: list["AppShelf"]
 
 class AppShelf(AppWsBase):
+	_natural_key = 'label'
 	label: Annotated[str, Unique, MaxLen(80)]
 	app_book: list["AppBook"]
+	app_genre: list["AppGenre"]
 
 class AppBook(AppWsBase):
 	title: Annotated[str, MaxLen(80)]
@@ -108,12 +114,19 @@ def test_resolve_path(tmp_path, monkeypatch):
 
 _SHELF_A = """\
 !document
+app_genre:
+- !app_genre
+  name: novel
 app_shelf:
 - !app_shelf
   label: fiction
   app_book:
   - !app_book
     title: Emma
+app_genre_app_shelf:
+- !app_genre_app_shelf
+  app_genre: novel
+  app_shelf: fiction
 """
 
 _SHELF_B = """\
@@ -133,6 +146,9 @@ def test_load_workspace_reads_every_document(tmp_path):
 	labels = [shelf.label for shelf in workspace.rows('app_shelf')]
 	assert labels == ['fiction', 'history']
 	assert workspace.rows('missing_table') == []
+	# a join row names the rows it links, which resolve only in a database
+	assert workspace.links('app_genre_app_shelf') == [
+		{'app_genre': 'novel', 'app_shelf': 'fiction'}]
 	# the document wrapper is made once, so a second load also works
 	ensure_truss_document(AppWsBase)
 	assert len(load_workspace(AppWsBase, tmp_path).documents) == 2

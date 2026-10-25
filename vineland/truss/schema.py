@@ -40,7 +40,8 @@ from typing import dataclass_transform
 from typing import get_origin
 from typing import get_args
 from typing import Annotated
-
+from typing import Callable
+from typing import TypeVar
 
 from ruamel.yaml import YAML
 from sqlalchemy import Column
@@ -287,6 +288,10 @@ def _classify_field(ann):
 	# otherwise it is a column
 	return ('column', base, markers)
 
+# a hook decorator returns the function it registers unchanged, so the
+#   decorated function keeps its signature for type checkers
+_HookT = TypeVar('_HookT', bound=Callable[..., Any])
+
 class Schema:
 	"""
 	Engine that generates SQLAlchemy models from blueprint classes and hosts
@@ -440,7 +445,7 @@ class Schema:
 			get_yaml(self._finalized_base).Constructor.add_constructor(
 				tag, constructor)
 
-	def raw_parser(self, func):
+	def raw_parser(self, func: _HookT) -> _HookT:
 		"""
 		Register a line parser that turns raw text into structured dicts. The
 		decorated function receives a single line string and returns a dict with
@@ -451,7 +456,7 @@ class Schema:
 		self._raw_parser = func
 		return func
 
-	def hover_hook(self, func):
+	def hover_hook(self, func: _HookT) -> _HookT:
 		"""
 		Register a hover handler for parsed entries. The decorated function
 		receives (parsed_dict, providers_dict) and returns a markdown string to
@@ -460,7 +465,7 @@ class Schema:
 		self._hover_hook = func
 		return func
 
-	def diagnostic_hook(self, func):
+	def diagnostic_hook(self, func: _HookT) -> _HookT:
 		"""
 		Register a per-line diagnostic hook. The decorated function receives
 		(parsed_dict, providers_dict) and returns a list of dicts with 'message'
@@ -470,7 +475,7 @@ class Schema:
 		self._diagnostic_hook = func
 		return func
 
-	def code_action_hook(self, func):
+	def code_action_hook(self, func: _HookT) -> _HookT:
 		"""
 		Register a code action hook. The decorated function receives
 		(line_index, document_lines, providers_dict) and returns a list of dicts
@@ -480,7 +485,7 @@ class Schema:
 		self._code_action_hook = func
 		return func
 
-	def document_diagnostic_hook(self, func):
+	def document_diagnostic_hook(self, func: _HookT) -> _HookT:
 		"""
 		Register a document-level diagnostic hook that sees all parsed entries
 		at once. The decorated function receives (all_parsed, providers_dict)
@@ -490,13 +495,13 @@ class Schema:
 		self._document_diagnostic_hook = func
 		return func
 
-	def data_provider(self, name):
+	def data_provider(self, name: str) -> Callable[[_HookT], _HookT]:
 		"""
 		Register a named data provider. The decorated function takes no
 		arguments and returns data that hooks can reference by name via
 		providers_dict. Providers are loaded once at LSP startup.
 		"""
-		def decorator(func):
+		def decorator(func: _HookT) -> _HookT:
 			self._data_providers[name] = func
 			return func
 		return decorator

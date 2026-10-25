@@ -310,6 +310,44 @@ def test_demo_project(tmp_path):
 	# nothing is written to the home directory
 	assert not (home / '.config').exists()
 
+def _feature_results(tmp_path, spec, root):
+	"""
+	Run vineland.truss.lspcheck over a project in a subprocess, since the
+	language server registers the project schemas in its process, and return
+	the results keyed by feature.
+	"""
+	spec_fn = tmp_path / 'spec.json'
+	spec_fn.write_text(json.dumps(spec))
+	result = subprocess.run(
+		[sys.executable, '-m', 'vineland.truss.lspcheck',
+			str(spec_fn), str(root)],
+		capture_output=True, text=True, timeout=120)
+	assert result.returncode == 0, result.stderr
+	return json.loads(result.stdout)
+
+def test_demo_exercises_every_feature(tmp_path):
+	# each feature in lspcheck.FEATURES has a check against the demo files,
+	#   and the edit in each check produces the expected server response
+	from vineland.truss.lsp import DEMO_FEATURE_SPEC
+	from vineland.truss.lspcheck import FEATURES, format_failures
+	root = tmp_path / 'demo'
+	home = tmp_path / 'home'
+	home.mkdir()
+	result = _vv(tmp_path, home, 'lsp', 'demo', '-p', str(root))
+	assert result.returncode == 0, result.stderr
+	results = _feature_results(tmp_path, DEMO_FEATURE_SPEC, root)
+	assert set(results) == set(FEATURES)
+	assert not format_failures(results), format_failures(results)
+	# a missing check, a name outside the list, and an edit whose message
+	#   was already present each fail
+	spec = json.loads(json.dumps(DEMO_FEATURE_SPEC))
+	del spec['checks']['hover']
+	spec['checks']['not_a_feature'] = spec['checks']['definition']
+	spec['checks']['hook_diagnostic']['append'] = '\n'
+	results = _feature_results(tmp_path, spec, root)
+	failed = {name for name, (ok, _) in results.items() if not ok}
+	assert failed == {'hover', 'not_a_feature', 'hook_diagnostic'}, results
+
 def test_sublime_command_relative_to_project(tmp_path):
 	# a vv inside the project directory is written with ${project_path},
 	#   which Sublime LSP expands, so the tracked file names no machine path

@@ -108,6 +108,26 @@ class Workspace:
 			result.extend(getattr(doc, table, None) or [])
 		return result
 
+	def links(self, table: str) -> list[dict[str, Any]]:
+		"""
+		Return the rows of a join table as mappings from each linked table to
+		the value that names its row, such as {'article': 'Using DSLs', 'tag':
+		'python'}. A join row refers to the rows it links by their natural
+		keys, which resolve to ids only when the rows are inserted in a
+		database, so a loaded document carries the names rather than the
+		linked objects.
+		"""
+		result: list[dict[str, Any]] = []
+		for row in self.rows(table):
+			link = dict(getattr(row, '_pending_refs', None) or {})
+			for name, (column, _) in getattr(
+					type(row), '_fk_targets', {}).items():
+				value = getattr(row, column, None)
+				if name not in link and value is not None:
+					link[name] = value
+			result.append(link)
+		return result
+
 def load_workspace(base: Any, directory: Path | str, *,
 		pattern: str = '*.yaml') -> Workspace:
 	"""
