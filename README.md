@@ -75,6 +75,8 @@ vineland = { path = "/absolute/path/to/vineland", editable = true }
 
 Releases are git tags of the form `v0.2.0` and `setuptools_scm` derives `vineland.__version__` from the nearest tag, so the version reported by an editable install reflects the checked-out commit. A project that should not follow the working tree can pin a tag instead: `vineland[truss] @ git+https://github.com/bradleyrp/vineland.git@v0.2.0`.
 
+The `ref/scaffold` branch is a starting project for an application that keeps its settings in `.myapp/settings.yaml` and its data in `data/`, both described by truss schemas, with a local registry and editor files. Clone it next to vineland with `git clone --single-branch --branch ref/scaffold ~/worker/vineland NEWNAME`; its `README.md` lists the names to change and walks through installing, configuring, and opening the editors. `git show ref/scaffold:README.md` prints the walkthrough from a vineland checkout.
+
 ## Commands
 
 ``` bash
