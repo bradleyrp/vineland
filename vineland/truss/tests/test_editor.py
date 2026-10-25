@@ -348,6 +348,51 @@ def test_demo_exercises_every_feature(tmp_path):
 	failed = {name for name, (ok, _) in results.items() if not ok}
 	assert failed == {'hover', 'not_a_feature', 'hook_diagnostic'}, results
 
+def test_nvim_command_finds_project_init(tmp_path):
+	# the init is found upward from the file, so the command works from any
+	#   working directory, and the file may not exist yet
+	from vineland.truss.editor import nvim_command
+	project = tmp_path / 'proj'
+	(project / 'data' / 'deep').mkdir(parents=True)
+	init = project / 'nvim-lsp.lua'
+	init.write_text('-- init')
+	doc = project / 'data' / 'deep' / 'new.yaml'
+	assert nvim_command([doc]) == ['nvim', '-u', str(init.resolve()),
+		str(doc)]
+	assert nvim_command([], cwd=project / 'data') == [
+		'nvim', '-u', str(init.resolve())]
+	home = tmp_path / 'home'
+	home.mkdir()
+	result = _vv(tmp_path, home, 'nvim', '-n', str(doc))
+	assert result.returncode == 0, result.stderr
+	assert result.stdout.strip() == \
+		f'nvim -u {init.resolve()} {doc}'
+
+def test_nvim_command_errors(tmp_path):
+	# a missing init names the command that writes it, and files from two
+	#   projects are refused
+	from vineland.truss.editor import nvim_command
+	registry = tmp_path / 'store'
+	(registry / '.vineland').mkdir(parents=True)
+	(registry / '.vineland' / 'settings.yaml').write_text('!truss_config\n')
+	with pytest.raises(ValueError, match='vv truss editor -p'):
+		nvim_command([registry / 'a.yaml'])
+	sandbox = tmp_path / 'sandbox'
+	sandbox.mkdir()
+	(sandbox / 'schema.py').write_text('')
+	with pytest.raises(ValueError, match='vv truss lsp sandbox -p'):
+		nvim_command([sandbox / 'a.yaml'])
+	for name in ('one', 'two'):
+		(tmp_path / name).mkdir()
+		(tmp_path / name / 'nvim-lsp.lua').write_text('')
+	with pytest.raises(ValueError, match='different'):
+		nvim_command([tmp_path / 'one' / 'a.yaml', tmp_path / 'two' / 'b.yaml'])
+	home = tmp_path / 'home'
+	home.mkdir()
+	result = _vv(tmp_path, home, 'nvim', '-n', str(registry / 'a.yaml'))
+	assert result.returncode != 0
+	assert 'vv truss editor -p' in result.stderr
+
 def test_sublime_command_relative_to_project(tmp_path):
 	# a vv inside the project directory is written with ${project_path},
 	#   which Sublime LSP expands, so the tracked file names no machine path

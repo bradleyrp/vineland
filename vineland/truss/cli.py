@@ -215,6 +215,34 @@ def sandbox_cli(*,path,name) -> None:
 		raise click.UsageError(f'no schema.py in {root}{hint}')
 	make_sandbox(path=str(root))
 
+@cli_group.command('nvim')
+@click.help_option('-h','--help')
+@click.argument('files', nargs=-1, type=click.Path(path_type=Path))
+@click.option('--dry-run','-n', is_flag=True, default=False,
+	help='Print the nvim command instead of running it.')
+def nvim_cli(*,files,dry_run) -> None:
+	"""
+	Open YAML files in Neovim with the truss language server. Uses the
+	nvim-lsp.lua of the nearest project at or above the first file, or the
+	working directory when no file is given, as written by "vv truss editor"
+	or "vv truss lsp sandbox".
+	"""
+	import shlex
+	import shutil
+	from vineland.truss.editor import nvim_command
+	try:
+		cmd = nvim_command(files)
+	except ValueError as exc:
+		raise click.UsageError(str(exc)) from None
+	if dry_run:
+		click.echo(shlex.join(cmd))
+		return
+	nvim = shutil.which('nvim')
+	if nvim is None:
+		raise click.ClickException('nvim is not on the PATH')
+	# replace this process so nvim owns the terminal
+	os.execv(nvim, cmd)
+
 @cli_group.command('editor')
 @click.help_option('-h','--help')
 @click.option('--path','-p',

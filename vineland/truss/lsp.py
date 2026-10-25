@@ -1670,5 +1670,6 @@ def lsp_demo(*, path=None):
 	print('make -C $ROOT subl')
 	print('make -C $ROOT hx')
 	print('make -C $ROOT nvim')
+	print('vv truss nvim $ROOT/data/timesheet.yaml')
 	print('# USAGE regenerate the editor files after a schema change')
 	print('vv truss editor -p $ROOT')

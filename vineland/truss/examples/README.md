@@ -11,7 +11,7 @@ Generate a sandbox and open in your editor:
 python -m vineland.truss.examples.mwe_schema_yaml --sandbox /tmp/demo
 
 # open in neovim with LSP
-nvim -u /tmp/demo/nvim-lsp.lua /tmp/demo/data.yaml
+vv truss nvim /tmp/demo/data.yaml
 
 # or open in sublime text
 make -C /tmp/demo subl

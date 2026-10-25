@@ -91,6 +91,8 @@ vv truss lsp start -t package.models.Base -e package.extra.Base
 vv truss lsp demo -p <dir>
 # regenerate editor configs for a schema.py sandbox
 vv truss lsp sandbox -p <dir>
+# open a document in neovim with the nvim-lsp.lua of its project
+vv truss nvim <file.yaml>
 # register a store in <dir>/.vineland/settings.yaml
 vv truss lsp init -p <dir> -t package.models.Base --local
 # write JSON Schemas and editor configs for a registered store

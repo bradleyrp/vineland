@@ -435,6 +435,44 @@ def _write_nvim(root, vv_abs, lsp_args):
 	nvim_fn.write_text(nvim_init_lua.format(cmd_lua=cmd_lua))
 	return nvim_fn
 
+def find_nvim_init(start):
+	"""
+	Return the nearest nvim-lsp.lua in the directory of start, a file or a
+	directory that need not exist yet, or in a directory above it. Raises
+	ValueError when there is none, naming the command that writes one when
+	a local registry or a sandbox schema.py lies on the way up.
+	"""
+	here = Path(start).expanduser().resolve()
+	if not here.is_dir():
+		here = here.parent
+	hint = None
+	for path in (here, *here.parents):
+		init = path / 'nvim-lsp.lua'
+		if init.is_file():
+			return init
+		if hint is None and (path / '.vineland' / 'settings.yaml').is_file():
+			hint = f'write it with "vv truss editor -p {path}"'
+		elif hint is None and (path / 'schema.py').is_file():
+			hint = f'write it with "vv truss lsp sandbox -p {path}"'
+	message = f'no nvim-lsp.lua at or above {here}'
+	raise ValueError(f'{message}; {hint}' if hint else message)
+
+def nvim_command(files, cwd=None):
+	"""
+	Return the command that opens files in Neovim with the init of their
+	project, found by find_nvim_init from the first file, or from cwd when
+	no file is given. The init locates the project from its own path, so the
+	command works from any working directory. Raises ValueError when the
+	files belong to different projects.
+	"""
+	files = [Path(f) for f in files]
+	starts = files or [Path(cwd or Path.cwd())]
+	inits = {find_nvim_init(f) for f in starts}
+	if len(inits) > 1:
+		raise ValueError('the files belong to projects with different '
+			'nvim-lsp.lua files: ' + ', '.join(sorted(map(str, inits))))
+	return ['nvim', '-u', str(inits.pop()), *map(str, files)]
+
 def _write_makefile(spec, root):
 	"""
 	Write the makefile that opens the store in each editor and return its

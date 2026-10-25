@@ -331,7 +331,7 @@ make -C ~/worker/my-demo hx     # helix
 make -C ~/worker/my-demo nvim   # neovim
 ```
 
-In Neovim, `]d` and `[d` move between diagnostics, `\e` shows the full message, `\q` lists all of them, `\a` opens the code actions for the line, `K` shows hover, `gd` jumps to the schema, and typing `- !` on a new line offers tag completions. The other documents open with `nvim -u nvim-lsp.lua data/timesheet.yaml` from the project directory.
+In Neovim, `]d` and `[d` move between diagnostics, `\e` shows the full message, `\q` lists all of them, `\a` opens the code actions for the line, `K` shows hover, `gd` jumps to the schema, and typing `- !` on a new line offers tag completions. Any document opens with `vv truss nvim FILE`, for example `vv truss nvim ~/worker/my-demo/data/timesheet.yaml`, which finds the `nvim-lsp.lua` at or above the file and runs `nvim -u` with it, from any working directory. `vv truss nvim -n FILE` prints the command instead.
 
 A document whose first line carries a table tag of an extra target, as `.demo/settings.yaml` does with `!demo_config`, is validated against that target, so a misspelled settings key is reported in the editor. The database checks apply to the primary target only.
 
