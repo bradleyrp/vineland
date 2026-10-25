@@ -243,6 +243,26 @@ def nvim_cli(*,files,dry_run) -> None:
 	# replace this process so nvim owns the terminal
 	os.execv(nvim, cmd)
 
+_LINK_OPTIONS = [
+	click.option('--vineland','vineland_path',
+		type=click.Path(exists=True,file_okay=False,path_type=Path),
+		default=None,
+		help='The vineland checkout to link. The checkout of the running vv '
+			'when omitted.'),
+	click.option('--absolute', is_flag=True, default=False,
+		help='Write an absolute path instead of one relative to the '
+			'project.'),
+]
+
+def _link_options(func):
+	for option in reversed(_LINK_OPTIONS):
+		func = option(func)
+	return func
+
+def _echo_link(changes, verb):
+	for name, old, new in changes:
+		click.echo(f'status: {verb} link {name}: {old} -> {new}')
+
 @cli_group.command('rename-app')
 @click.help_option('-h','--help')
 @click.argument('new_name')
@@ -252,28 +272,66 @@ def nvim_cli(*,files,dry_run) -> None:
 	help='Project directory. The working directory when omitted.')
 @click.option('--old','old_name', default='myapp', show_default=True,
 	help='The name to replace.')
+@click.option('--no-link', is_flag=True, default=False,
+	help='Leave the vineland paths in pyproject.toml unchanged.')
+@_link_options
 @click.option('--dry-run','-n', is_flag=True, default=False,
 	help='List the changes without making them.')
-def rename_app_cli(*,new_name,path,old_name,dry_run) -> None:
+def rename_app_cli(*,new_name,path,old_name,no_link,vineland_path,absolute,
+		dry_run) -> None:
 	"""
-	Rename a project cloned from the ref/scaffold branch. Replaces the
-	placeholder in its lower case, capitalized, and upper case forms, such as
-	myapp, MyappConfig, and MYAPP_, in file contents and paths. In a git
-	checkout only tracked files and untracked files that git does not ignore
-	are edited.
+	Rename a project cloned from the ref/scaffold branch and link it to a
+	vineland checkout. Replaces the placeholder in its lower case,
+	capitalized, and upper case forms, such as myapp, MyappConfig, and
+	MYAPP_, in file contents and paths. In a git checkout only tracked files
+	and untracked files that git does not ignore are edited. Then writes the
+	path to vineland into pyproject.toml as "vv truss link-vineland" does,
+	unless --no-link is given.
 	"""
-	from vineland.truss.scaffold import rename_app
+	from vineland.truss.scaffold import rename_app, link_vineland
+	verb = 'would' if dry_run else 'did'
 	try:
+		linked = [] if no_link else link_vineland(path, vineland_path,
+			absolute=absolute, dry_run=True)
 		changes = rename_app(path, new_name, old=old_name, dry_run=dry_run)
+		if linked and not dry_run:
+			linked = link_vineland(path, vineland_path, absolute=absolute)
 	except ValueError as exc:
 		raise click.UsageError(str(exc)) from None
-	verb = 'would' if dry_run else 'did'
 	for kind, detail in changes:
 		click.echo(f'status: {verb} {kind} {detail}')
+	_echo_link(linked, verb)
 	if not dry_run:
-		click.echo('status: the venv and editor files still use the old name. '
-			'rebuild them with:')
+		click.echo('status: the venv and editor files still use the old '
+			'names. rebuild them with:')
 		click.echo('  rm -rf .venv && make install && make editor')
+
+@cli_group.command('link-vineland')
+@click.help_option('-h','--help')
+@click.option('--path','-p',
+	type=click.Path(exists=True,file_okay=False,path_type=Path),
+	default='.',
+	help='Project directory. The working directory when omitted.')
+@_link_options
+@click.option('--dry-run','-n', is_flag=True, default=False,
+	help='List the changes without making them.')
+def link_vineland_cli(*,path,vineland_path,absolute,dry_run) -> None:
+	"""
+	Point a project cloned from the ref/scaffold branch at a vineland
+	checkout. Writes the path into the uv source that installs vineland as
+	an editable package and into the pyright and mypy settings that let the
+	type checkers read it, relative to the project unless --absolute is
+	given. Run "make install" afterwards to install from the new path.
+	"""
+	from vineland.truss.scaffold import link_vineland
+	try:
+		changes = link_vineland(path, vineland_path, absolute=absolute,
+			dry_run=dry_run)
+	except ValueError as exc:
+		raise click.UsageError(str(exc)) from None
+	_echo_link(changes, 'would' if dry_run else 'did')
+	if not dry_run:
+		click.echo('status: install from the new path with: make install')
 
 @cli_group.command('editor')
 @click.help_option('-h','--help')

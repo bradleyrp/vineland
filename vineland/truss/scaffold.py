@@ -9,9 +9,17 @@ and environment prefix after the placeholder myapp. rename_app replaces the
 placeholder in three forms, lower case as in myapp and .myapp, capitalized
 as in MyappConfig, and upper case as in MYAPP_MAX_ROWS, in the contents and
 the paths of the project files.
+
+The scaffold also installs vineland as an editable package, and its
+pyproject.toml names the vineland checkout three times: the uv source, the
+pyright extraPaths, and the mypy mypy_path. The type checkers need the path
+because the editable install reaches vineland through an import hook they
+do not run. link_vineland writes the same path into all three, so the
+project can live anywhere relative to vineland.
 """
 
 import keyword
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -124,4 +132,61 @@ def rename_app(root, new, old=PLACEHOLDER, dry_run=False):
 		changes.append(('move', f'{rel} -> {target}'))
 		if not dry_run:
 			(root / rel).rename(root / target)
+	return changes
+
+# the three pyproject.toml lines that name the vineland checkout, each with
+#   the text before and after the path
+_LINK_PATTERNS = {
+	'uv source': re.compile(
+		r'^(vineland = \{ path = ")([^"]*)(", editable = true \})$', re.M),
+	'pyright extraPaths': re.compile(r'^(extraPaths = \[")([^"]*)("\])$', re.M),
+	'mypy mypy_path': re.compile(
+		r'^(mypy_path = "\$MYPY_CONFIG_FILE_DIR/)([^"]*)(")$', re.M),
+}
+
+def vineland_checkout():
+	"""
+	Return the source checkout of the running vineland, the directory that
+	holds its pyproject.toml. Raises ValueError when vineland runs from an
+	installed copy instead of a checkout.
+	"""
+	import vineland
+	checkout = Path(vineland.__file__).resolve().parents[1]
+	if not (checkout / 'pyproject.toml').is_file():
+		raise ValueError(f'vineland is not running from a checkout, since '
+			f'{checkout} has no pyproject.toml; pass the checkout path')
+	return checkout
+
+def link_vineland(root, vineland=None, absolute=False, dry_run=False):
+	"""
+	Write the path to a vineland checkout into the uv source, pyright
+	extraPaths, and mypy mypy_path lines of the pyproject.toml at root, and
+	return (name, old, new) for each line. The checkout is the running
+	vineland when vineland is None. The path is relative to root unless
+	absolute is set, so it survives moving both directories together.
+	Raises ValueError when a line is missing or the checkout has no
+	pyproject.toml.
+	"""
+	root = Path(root).expanduser().resolve()
+	if vineland is None:
+		checkout = vineland_checkout()
+	else:
+		checkout = Path(vineland).expanduser().resolve()
+		if not (checkout / 'pyproject.toml').is_file():
+			raise ValueError(f'{checkout} has no pyproject.toml')
+	target = str(checkout) if absolute else os.path.relpath(checkout, root)
+	fn = root / 'pyproject.toml'
+	if not fn.is_file():
+		raise ValueError(f'no pyproject.toml in {root}')
+	text = fn.read_text()
+	changes = []
+	for name, pattern in _LINK_PATTERNS.items():
+		found = pattern.findall(text)
+		if len(found) != 1:
+			raise ValueError(f'{fn}: expected one {name} line, found '
+				f'{len(found)}')
+		changes.append((name, found[0][1], target))
+		text = pattern.sub(lambda m: m.group(1) + target + m.group(3), text)
+	if not dry_run:
+		fn.write_text(text)
 	return changes

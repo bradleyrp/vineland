@@ -32,7 +32,7 @@ Documentation locations:
 | `vineland/truss/db.py` | `TrussDB` upsert and query wrapper | |
 | `vineland/truss/lsp.py` | the language server, `vv truss lsp start`, `validate`, and `demo`, `make_sandbox` | `pygls` (extra `lsp`) |
 | `vineland/truss/lspcheck.py` | `FEATURES` and `run_feature_checks`: checks that a project demonstrates every language server feature, used for the demo and `ref/scaffold` | `pygls` (extra `lsp`) |
-| `vineland/truss/scaffold.py` | `rename_app`: rename a project cloned from `ref/scaffold`, behind `vv truss rename-app` | |
+| `vineland/truss/scaffold.py` | `rename_app`, `link_vineland`: rename a project cloned from `ref/scaffold` and point it at a vineland checkout, behind `vv truss rename-app` and `vv truss link-vineland` | |
 | `vineland/truss/cli.py` | `vv truss` command group | |
 | `vineland/truss/examples/` | runnable MWEs, each also generates an editor sandbox | |
 | `vineland/truss/tests/`, `vineland/tests/` | the test suite | `pytest` (extra `test`) |
@@ -79,7 +79,7 @@ vineland = { path = "/absolute/path/to/vineland", editable = true }
 
 Releases are git tags of the form `v0.2.0` and `setuptools_scm` derives `vineland.__version__` from the nearest tag, so the version reported by an editable install reflects the checked-out commit. A project that should not follow the working tree can pin a tag instead: `vineland[truss] @ git+https://github.com/bradleyrp/vineland.git@v0.2.0`.
 
-The `ref/scaffold` branch is a starting project for an application that keeps its settings in `.myapp/settings.yaml` and its data in `data/`, both described by truss schemas, with a local registry and editor files. Clone it next to vineland with `git clone --single-branch --branch ref/scaffold ~/worker/vineland NEWNAME`, and rename the placeholder `myapp` with `vv truss rename-app NEWNAME -p NEWNAME`; its `README.md` lists the names to change and walks through installing, configuring, and opening the editors. `git show ref/scaffold:README.md` prints the walkthrough from a vineland checkout.
+The `ref/scaffold` branch is a starting project for an application that keeps its settings in `.myapp/settings.yaml` and its data in `data/`, both described by truss schemas, with a local registry and editor files. Clone it anywhere with `git clone --single-branch --branch ref/scaffold ~/worker/vineland DIR`, then rename the placeholder `myapp` and link the project to the vineland checkout that runs the command with `~/worker/vineland/.venv/bin/vv truss rename-app NEWNAME -p DIR`; its `README.md` lists the names to change and walks through installing, configuring, and opening the editors. `git show ref/scaffold:README.md` prints the walkthrough from a vineland checkout.
 
 ## Commands
 
@@ -94,8 +94,10 @@ vv truss lsp demo -p <dir>
 vv truss lsp sandbox -p <dir>
 # open a document in neovim with the nvim-lsp.lua of its project
 vv truss nvim <file.yaml>
-# rename a project cloned from ref/scaffold, -n to list the changes first
+# rename a project cloned from ref/scaffold and link it to this vineland, -n to list the changes first
 vv truss rename-app <name> -p <dir>
+# point a scaffold project at a vineland checkout after either one moves
+vv truss link-vineland -p <dir>
 # register a store in <dir>/.vineland/settings.yaml
 vv truss lsp init -p <dir> -t package.models.Base --local
 # write JSON Schemas and editor configs for a registered store

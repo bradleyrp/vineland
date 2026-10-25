@@ -5,9 +5,9 @@
 Clone the ref/scaffold application, rename it, and run its tests against
 this vineland, and test the rename on its own.
 
-The scaffold installs vineland as an editable package from ../vineland, so
-the clone goes next to a link to this checkout and its tests run against
-the working tree, not a release. Its tests include the editor feature
+The clone goes in a directory with no vineland beside it, and the rename
+links it to this checkout through vv truss rename-app, so its tests run
+against the working tree, not a release, and the link is tested too. Its tests include the editor feature
 checks, which fail when vineland.truss.lspcheck.FEATURES lists a feature
 the scaffold does not demonstrate, so this test also keeps the scaffold in
 step with the demo project. The clone is renamed with rename_app before it
@@ -55,9 +55,7 @@ def test_scaffold_clone_passes_its_tests(tmp_path):
 	repo = _repository()
 	if repo is None:
 		pytest.skip(f'no {BRANCH} branch to clone')
-	checkout = Path(vineland.__file__).resolve().parents[1]
-	(tmp_path / 'vineland').symlink_to(checkout)
-	app = tmp_path / 'app'
+	app = tmp_path / 'deep' / 'er' / 'app'
 	subprocess.run(
 		['git', 'clone', '--quiet', '--single-branch', '--branch', BRANCH,
 			repo, str(app)],
@@ -68,6 +66,9 @@ def test_scaffold_clone_passes_its_tests(tmp_path):
 		capture_output=True, text=True, timeout=60)
 	assert rename.returncode == 0, rename.stderr
 	assert (app / 'lab_notes' / 'settings.py').is_file()
+	checkout = Path(vineland.__file__).resolve().parents[1]
+	assert os.path.relpath(checkout, app.resolve()) in \
+		(app / 'pyproject.toml').read_text()
 	# the install target asks before it creates the venv. an active venv
 	#   from the caller is dropped so the output names only the clone
 	env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
@@ -133,3 +134,45 @@ def test_rename_app_refusals(tmp_path):
 	empty.mkdir()
 	with pytest.raises(ValueError, match='no path'):
 		rename_app(empty, 'lab')
+
+_PYPROJECT = """\
+[tool.uv.sources]
+vineland = { path = "../vineland", editable = true }
+
+[tool.pyright]
+extraPaths = ["../vineland"]
+
+[tool.mypy]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/../vineland"
+"""
+
+def test_link_vineland_writes_three_paths(tmp_path):
+	import pytest
+	from vineland.truss.scaffold import link_vineland
+	checkout = tmp_path / 'src' / 'vineland'
+	checkout.mkdir(parents=True)
+	(checkout / 'pyproject.toml').write_text('')
+	app = tmp_path / 'a' / 'b' / 'app'
+	app.mkdir(parents=True)
+	(app / 'pyproject.toml').write_text(_PYPROJECT)
+	listed = link_vineland(app, checkout, dry_run=True)
+	assert (app / 'pyproject.toml').read_text() == _PYPROJECT
+	assert link_vineland(app, checkout) == listed
+	rel = '../../../src/vineland'
+	assert [new for _, _, new in listed] == [rel] * 3
+	assert (app / 'pyproject.toml').read_text() == _PYPROJECT.replace(
+		'../vineland', rel)
+	link_vineland(app, checkout, absolute=True)
+	assert (app / 'pyproject.toml').read_text().count(
+		str(checkout.resolve())) == 3
+	# the running vineland is used without a path, from its checkout
+	running = link_vineland(app, dry_run=True)
+	assert (Path(running[0][2]) if Path(running[0][2]).is_absolute()
+		else (app / running[0][2]).resolve()) == \
+		Path(vineland.__file__).resolve().parents[1]
+	with pytest.raises(ValueError, match='no pyproject.toml'):
+		link_vineland(app, tmp_path)
+	(app / 'pyproject.toml').write_text(_PYPROJECT.replace(
+		'extraPaths', 'otherPaths'))
+	with pytest.raises(ValueError, match='pyright extraPaths'):
+		link_vineland(app, checkout)
