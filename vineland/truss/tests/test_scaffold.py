@@ -2,14 +2,16 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 """
-Clone the ref/scaffold application and run its tests against this vineland.
+Clone the ref/scaffold application, rename it, and run its tests against
+this vineland, and test the rename on its own.
 
 The scaffold installs vineland as an editable package from ../vineland, so
 the clone goes next to a link to this checkout and its tests run against
 the working tree, not a release. Its tests include the editor feature
 checks, which fail when vineland.truss.lspcheck.FEATURES lists a feature
 the scaffold does not demonstrate, so this test also keeps the scaffold in
-step with the demo project.
+step with the demo project. The clone is renamed with rename_app before it
+is installed, so the test also covers a renamed project.
 
 The branch is cloned from the repository that holds this checkout, or from
 VINELAND_SCAFFOLD_REPO when that is set. The test is skipped when git, make,
@@ -19,6 +21,7 @@ that cannot install the scaffold dependencies.
 """
 
 import os
+import sys
 import shutil
 import subprocess
 from pathlib import Path
@@ -59,6 +62,12 @@ def test_scaffold_clone_passes_its_tests(tmp_path):
 		['git', 'clone', '--quiet', '--single-branch', '--branch', BRANCH,
 			repo, str(app)],
 		check=True, capture_output=True, text=True, timeout=120)
+	rename = subprocess.run(
+		[sys.executable, '-m', 'vineland', 'truss', 'rename-app',
+			'lab_notes', '-p', str(app)],
+		capture_output=True, text=True, timeout=60)
+	assert rename.returncode == 0, rename.stderr
+	assert (app / 'lab_notes' / 'settings.py').is_file()
 	# the install target asks before it creates the venv. an active venv
 	#   from the caller is dropped so the output names only the clone
 	env = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'}
@@ -68,3 +77,59 @@ def test_scaffold_clone_passes_its_tests(tmp_path):
 	result = subprocess.run(['make', 'test'], cwd=str(app), env=env,
 		capture_output=True, text=True, timeout=600)
 	assert result.returncode == 0, result.stdout + result.stderr
+
+def _placeholder_tree(root):
+	"""
+	Write a small project that uses the placeholder in each of its forms,
+	outside git, as an unpacked copy of the scaffold would be.
+	"""
+	(root / 'myapp' / 'tests').mkdir(parents=True)
+	(root / '.myapp').mkdir()
+	(root / '.venv').mkdir()
+	(root / 'myapp' / 'settings.py').write_text(
+		"APP_NAME = 'myapp'\nclass MyappConfig: pass\n# MYAPP_MAX_ROWS\n")
+	(root / 'myapp' / 'tests' / 'test_x.py').write_text('import myapp\n')
+	(root / '.myapp' / 'settings.yaml').write_text('!myapp_config\n')
+	(root / 'myapp.sublime-project').write_text('{"myapp": 1}\n')
+	(root / 'notes.txt').write_text('nothing to rename\n')
+	(root / '.venv' / 'myapp.pth').write_text('myapp\n')
+
+def test_rename_app_forms_and_paths(tmp_path):
+	from vineland.truss.scaffold import rename_app
+	root = tmp_path / 'proj'
+	_placeholder_tree(root)
+	listed = rename_app(root, 'lab_notes', dry_run=True)
+	assert (root / 'myapp' / 'settings.py').is_file(), 'dry run moved files'
+	changes = rename_app(root, 'lab_notes')
+	assert changes == listed
+	assert (root / 'lab_notes' / 'settings.py').read_text() == (
+		"APP_NAME = 'lab_notes'\nclass LabNotesConfig: pass\n"
+		"# LAB_NOTES_MAX_ROWS\n")
+	assert (root / 'lab_notes' / 'tests' / 'test_x.py').read_text() == \
+		'import lab_notes\n'
+	assert (root / '.lab_notes' / 'settings.yaml').read_text() == \
+		'!lab_notes_config\n'
+	assert (root / 'lab_notes.sublime-project').is_file()
+	assert not (root / 'myapp').exists()
+	# installed files are left for a new install to replace
+	assert (root / '.venv' / 'myapp.pth').read_text() == 'myapp\n'
+	moves = [d for kind, d in changes if kind == 'move']
+	assert moves == ['.myapp -> .lab_notes', 'myapp -> lab_notes',
+		'myapp.sublime-project -> lab_notes.sublime-project']
+
+def test_rename_app_refusals(tmp_path):
+	import pytest
+	from vineland.truss.scaffold import rename_app
+	root = tmp_path / 'proj'
+	_placeholder_tree(root)
+	for bad in ('Lab', 'lab-notes', '1lab', 'class', 'vineland', 'myapp'):
+		with pytest.raises(ValueError):
+			rename_app(root, bad)
+	(root / 'lab').mkdir()
+	with pytest.raises(ValueError, match='already exists'):
+		rename_app(root, 'lab')
+	assert (root / 'myapp' / 'settings.py').is_file()
+	empty = tmp_path / 'empty'
+	empty.mkdir()
+	with pytest.raises(ValueError, match='no path'):
+		rename_app(empty, 'lab')

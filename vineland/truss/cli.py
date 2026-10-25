@@ -243,6 +243,38 @@ def nvim_cli(*,files,dry_run) -> None:
 	# replace this process so nvim owns the terminal
 	os.execv(nvim, cmd)
 
+@cli_group.command('rename-app')
+@click.help_option('-h','--help')
+@click.argument('new_name')
+@click.option('--path','-p',
+	type=click.Path(exists=True,file_okay=False,path_type=Path),
+	default='.',
+	help='Project directory. The working directory when omitted.')
+@click.option('--old','old_name', default='myapp', show_default=True,
+	help='The name to replace.')
+@click.option('--dry-run','-n', is_flag=True, default=False,
+	help='List the changes without making them.')
+def rename_app_cli(*,new_name,path,old_name,dry_run) -> None:
+	"""
+	Rename a project cloned from the ref/scaffold branch. Replaces the
+	placeholder in its lower case, capitalized, and upper case forms, such as
+	myapp, MyappConfig, and MYAPP_, in file contents and paths. In a git
+	checkout only tracked files and untracked files that git does not ignore
+	are edited.
+	"""
+	from vineland.truss.scaffold import rename_app
+	try:
+		changes = rename_app(path, new_name, old=old_name, dry_run=dry_run)
+	except ValueError as exc:
+		raise click.UsageError(str(exc)) from None
+	verb = 'would' if dry_run else 'did'
+	for kind, detail in changes:
+		click.echo(f'status: {verb} {kind} {detail}')
+	if not dry_run:
+		click.echo('status: the venv and editor files still use the old name. '
+			'rebuild them with:')
+		click.echo('  rm -rf .venv && make install && make editor')
+
 @cli_group.command('editor')
 @click.help_option('-h','--help')
 @click.option('--path','-p',
