@@ -301,10 +301,16 @@ def rename_app_cli(*,new_name,path,old_name,no_link,vineland_path,absolute,
 	for kind, detail in changes:
 		click.echo(f'status: {verb} {kind} {detail}')
 	_echo_link(linked, verb)
-	if not dry_run:
+	if dry_run:
+		return
+	# an existing venv holds the package under its old name, so it is rebuilt
+	#   rather than updated
+	if (Path(path) / '.venv').exists():
 		click.echo('status: the venv and editor files still use the old '
 			'names. rebuild them with:')
 		click.echo('  rm -rf .venv && make install && make editor')
+	else:
+		click.echo('status: install the renamed project with: make install')
 
 @cli_group.command('link-vineland')
 @click.help_option('-h','--help')
