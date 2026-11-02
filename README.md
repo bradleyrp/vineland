@@ -20,7 +20,7 @@ Documentation locations:
 | `vineland/datastore.py` | `DataStore` locked file open, `NamedTemporaryFile` | `oslo.concurrency` (extra `truss`) |
 | `vineland/cli.py`, `vineland/__main__.py` | the `vv` command group | `click` |
 | `vineland/truss/schema.py` | the DSL: `TrussBase`, `Schema`, `schema_for`, markers, `truss_load`, `truss_loads`, `load_error` | `truss.truss`, `truss.validate` |
-| `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `alchemy_session` | `sqlalchemy`, `sqlalchemy-serializer`, `ruamel.yaml` |
+| `vineland/truss/truss.py` | the YAML and SQLAlchemy bridge: `YAMLAlchemy`, `TrussBaseRaw`, `truss_base`, `make_truss_document`, `get_yaml`, `make_isolated_yaml`, `use_yaml_folded_wrap`, `alchemy_session` | `sqlalchemy`, `sqlalchemy-serializer`, `ruamel.yaml` |
 | `vineland/truss/validate.py` | document validation shared by `truss_load`, the CLI, and the server: `validate_document`, `collect_errors`, `known_tags_for`, error classes | |
 | `vineland/truss/settings.py` | layered settings (`resolve_settings`, `load_settings`, `save_settings`), `load_context`, editor config templates | |
 | `vineland/truss/app.py` | application helpers over the settings and documents: `find_app_root`, `load_app_settings`, `AppSettings`, `load_workspace`, `Workspace`, `ensure_truss_document` | |
@@ -42,7 +42,7 @@ Documentation locations:
 Everything below is importable from `vineland`. Deep imports from `vineland.truss.schema`, `vineland.truss.truss`, `vineland.truss.settings`, and the other modules in the table are also supported for the names those modules define without a leading underscore. Names with a leading underscore are internal and may change without notice.
 
 - Schema definition: `TrussBase`, `Schema`, `schema_for`, `Unique`, `MaxLen`, `RefList`, `Desc`, `Now`, `Annotated`, `validates`
-- Documents: `make_truss_document`, `truss_load`, `truss_loads`, `load_error`, `inspect_models`, `truss_yaml` (alias of `get_yaml`), `make_isolated_yaml`, `YAMLAlchemy`, `truss_base`
+- Documents: `make_truss_document`, `truss_load`, `truss_loads`, `load_error`, `inspect_models`, `truss_yaml` (alias of `get_yaml`), `make_isolated_yaml`, `use_yaml_folded_wrap`, `YAMLAlchemy`, `truss_base`
 - Settings: `resolve_settings`, `load_settings`, `save_settings`, `config_dir`, `get_config_path`, `list_env`, `register_path_representer`, `load_context`, `get_load_context`, `read_config`, `write_config`
 - Applications: `find_app_root`, `load_app_settings`, `AppSettings`, `load_workspace`, `Workspace`, `ensure_truss_document`
 - Helpers: `interact`, `debugger_click`, `basher`, `delve`, `delvetry`, `delveset`, `catalog`, `classprop`, `import_remote`, `yaml_str`, `datastore`, `NamedTemporaryFile`

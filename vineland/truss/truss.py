@@ -2,6 +2,7 @@
 # vim: noet:ts=4:sts=4:sw=4
 
 import os
+import re
 import typing
 import weakref
 from pathlib import PurePath
@@ -17,6 +18,7 @@ import logging
 
 import ruamel.yaml
 from ruamel.yaml import YAML
+from ruamel.yaml.emitter import Emitter
 
 from sqlalchemy import create_engine
 from sqlalchemy import ForeignKey
@@ -176,6 +178,91 @@ def use_yaml_null_explicit(yaml):
 		return self.represent_scalar(u'tag:yaml.org,2002:null', u'NULL')
 	yaml.representer.add_representer(
 		type(None),yaml_represent_null_explicit)
+
+# single spaces between two characters that are not spaces, the only places
+#   a folded scalar can break without changing the value it loads as
+_FOLDABLE_SPACE = re.compile(r'(?<=\S) (?=\S)')
+_STR_TAG = 'tag:yaml.org,2002:str'
+
+def _insert_folds(text, avail):
+	"""
+	Mark the break points of a folded scalar so that no line holds more than
+	avail characters, breaking at the last foldable space that fits. ruamel
+	reads a fold marker, the bell character placed before a space, as a
+	forced break. A word longer than avail stays on its own line.
+	"""
+	breaks = []
+	start = 0
+	prev = None
+	ends = [m.start() for m in _FOLDABLE_SPACE.finditer(text)]
+	for pos in ends + [len(text)]:
+		if pos - start > avail and prev is not None and prev > start:
+			breaks.append(prev)
+			start = prev + 1
+		prev = pos
+	for pos in reversed(breaks):
+		text = text[:pos] + '\a' + text[pos:]
+	return text
+
+class FoldingEmitter(Emitter):
+	"""
+	Emitter that writes a string below its key as a block scalar when the line
+	holding it would pass best_width. A string without line breaks is folded
+	with ">-" and a string with line breaks is written literally with "|".
+	Strings with leading or trailing spaces, tabs, or only whitespace keep the
+	style ruamel chooses, since a block scalar cannot hold them unchanged.
+	Install it with use_yaml_folded_wrap.
+	"""
+
+	def choose_scalar_style(self):
+		style = super().choose_scalar_style()
+		event = self.event
+		value = event.value
+		tag = getattr(event.ctag, 'value', None)
+		if (self.flow_level or self.simple_key_context
+				or not isinstance(value, str)
+				or tag not in (None, _STR_TAG) or style in ('|', '>')):
+			return style
+		if (value != value.strip(' ') or '\t' in value
+				or not value.strip()):
+			return style
+		if '\n' in value:
+			return '|'
+		column = self.column
+		# a sequence item starts after its indent and the "- " indicator
+		if self.sequence_context:
+			column = max(column, self.indent or 0) + 2
+		# the quotes of a quoted style count toward the line, and a single
+		#   quote inside a single quoted string is written twice
+		width = len(value)
+		if style == "'":
+			width += 2 + value.count("'")
+		elif style == '"':
+			width += 2
+		# one space separates the indicator or colon from the value
+		if column + 1 + width > self.best_width:
+			return '>'
+		return style
+
+	def write_folded(self, text, comment):
+		# ruamel breaks a folded line only after it passes best_width, so mark
+		#   the breaks first. text that already holds line breaks or fold
+		#   markers came from a FoldedScalarString and is written unchanged
+		if '\n' not in text and '\a' not in text:
+			text = _insert_folds(text, self.best_width - (self.indent or 0))
+		super().write_folded(text, comment)
+
+def use_yaml_folded_wrap(yaml, width=80):
+	"""
+	Write a string as a block scalar below its key when the line holding the
+	key and the string would pass width columns, and wrap folded strings at
+	width. A string without line breaks is written with ">-" and one with line
+	breaks with "|". The loaded values are unchanged. The setting applies to
+	every later dump with this YAML instance, such as the instance from
+	get_yaml(base) used by documents, save_settings, and write_config.
+	"""
+	yaml.Emitter = FoldingEmitter
+	yaml.width = width
 
 def yaml_alchemy_serializer(obj):
 	"""

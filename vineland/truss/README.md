@@ -108,6 +108,25 @@ To obtain a fresh instance that is not bound to any schema, use `make_isolated_y
 
 Every schema YAML instance, and every instance from `make_isolated_yaml`, automatically dumps `pathlib.Path` values as plain strings, since schemas commonly hold filesystem paths in configuration. To add that behavior to a YAML instance built by other means, for example the shared default instance, call `register_path_representer(base)`; it is idempotent.
 
+### Wrapping long strings
+
+`use_yaml_folded_wrap(yaml, width=80)` makes a YAML instance write a string below its key when the line holding the key and the string would pass `width` columns. A string without line breaks is written as a folded block scalar with `>-` and wrapped at the last space that keeps each line within `width`, and a string with line breaks is written as a literal block scalar with `|`. A string with leading or trailing spaces, tabs, or only whitespace keeps the style ruamel chooses, since a block scalar cannot hold it unchanged. A word longer than the available width stays on its own line and passes `width`. The loaded values are unchanged. The setting is opt-in and applies to later dumps with that instance, so an application calls it once on `get_yaml(base)` for each base it writes:
+
+``` python
+from vineland.truss.truss import get_yaml, use_yaml_folded_wrap
+use_yaml_folded_wrap(get_yaml(Base))
+```
+
+``` yaml
+task:
+- !task
+  name: export-csv
+  instructions: >-
+    add a "locality export" command that writes one row per run to a CSV file
+```
+
+Files written by hand are not reformatted. The rule applies only when vineland dumps a document, settings, or registry.
+
 When loading may fail, `load_error(obj)` returns a human-readable reason if a loaded object failed to construct, or `None` if it loaded cleanly. This reads the construction report without reaching into private attributes, which is useful for reporting why a document or settings file could not be loaded.
 
 ## Field types

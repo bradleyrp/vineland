@@ -212,3 +212,69 @@ def test_load_error_names_failed_child_without_cascades():
 	assert '!shelf15' not in message
 	assert '!document' not in message
 	assert '_sa_instance_state' not in message
+
+_LONG = ('add a locality export command that writes one row per run to a '
+	'CSV file with the scores')
+
+def _dump(yaml, obj):
+	import io
+	stream = io.StringIO()
+	yaml.dump(obj, stream)
+	return stream.getvalue()
+
+def test_folded_wrap_is_opt_in():
+	from vineland.truss.truss import make_isolated_yaml
+	text = _dump(make_isolated_yaml(), {'instructions': _LONG})
+	assert '>-' not in text
+
+def test_folded_wrap_writes_long_strings_below_the_key():
+	from vineland.truss.truss import make_isolated_yaml, use_yaml_folded_wrap
+	yaml = make_isolated_yaml()
+	use_yaml_folded_wrap(yaml)
+	data = {
+		'short': 'a short value',
+		'long': _LONG,
+		'nested': {'inner': {'deeper': _LONG}},
+		'items': [_LONG, 'short item'],
+		'lines': 'line one\nline two\n\nafter a blank line',
+		'double_spaces': 'two  spaces  between  words in a long value that '
+			'passes the width',
+		'leading': '  leading space on a long value that passes the width '
+			'limit of eighty',
+		'colon_hash': 'value: with a colon and a # hash and a long tail that '
+			'passes eighty',
+		'quotes': 'it\'s a value with "double" quotes that is long enough to '
+			'pass eighty',
+		'unbroken': 'https://example.org/' + 'x' * 90,
+		'number_like': '1234',
+	}
+	text = _dump(yaml, data)
+	assert make_isolated_yaml().load(text) == data
+	assert 'short: a short value\n' in text
+	assert 'long: >-\n' in text
+	assert 'deeper: >-\n' in text
+	assert 'lines: |-\n' in text
+	assert "number_like: '1234'\n" in text
+	# block scalars cannot hold leading spaces unchanged, so they stay quoted
+	assert "leading: '  leading" in text
+	# only the unbroken word and the quoted value, which keeps ruamel's
+	#   style, pass the width
+	long_lines = [line for line in text.splitlines() if len(line) > 80]
+	assert all('xxxx' in line or line.startswith('leading:')
+		for line in long_lines)
+
+def test_folded_wrap_round_trips_a_document():
+	from vineland.truss.truss import use_yaml_folded_wrap
+	class WBase(TrussBase):
+		_table_order = ['w_note']
+	class WNote(WBase):
+		name: Annotated[str, Unique]
+		body: str | None = None
+	yaml = get_yaml(WBase)
+	use_yaml_folded_wrap(yaml)
+	note = WBase.__tables__['w_note'](name='a', body=_LONG)
+	text = _dump(yaml, [note])
+	assert 'body: >-\n' in text
+	again = yaml.load(text)
+	assert again[0].body == _LONG
+	assert _dump(yaml, again) == text

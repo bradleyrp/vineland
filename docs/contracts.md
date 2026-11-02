@@ -49,6 +49,8 @@ A base is finalized the first time any of these happens: an attribute is read on
 - `TrussDB(Base, db_path=path)` opens a file-backed SQLite database, creating missing tables and never altering existing ones; without `db_path` it is in memory. Inside the context, `db.session` is the SQLAlchemy session and `db.add_all(objects)` inserts and commits. (`db.py: TrussDB`)
 - `alchemy_session(Base)` gives an in-memory SQLite session with foreign keys enforced. SQLAlchemy errors inside it are re-raised as `Exception(str(e))` unless `VINELAND_DEBUG` is set. (`truss.py: alchemy_session`)
 
+- `use_yaml_folded_wrap(yaml, width=80)` is opt-in per YAML instance. After it, a dumped string that would put its line past `width` columns is written below its key as a folded block scalar (`>-`) wrapped at the last foldable space within `width`, or as a literal block scalar (`|`) when it holds line breaks. Strings with leading or trailing spaces, tabs, or only whitespace keep the default style. Loading the output gives the same values. (`truss.py: FoldingEmitter, use_yaml_folded_wrap`; `test_dsl_contracts.py: test_folded_wrap_*`)
+
 ## Semantic hooks
 
 A `Schema` with `register_tag('!name', 'mapping')` and a `raw_parser` extends the language server for documents whose first non-comment line carries that tag. Hook return shapes:

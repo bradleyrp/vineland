@@ -47,6 +47,7 @@ _LAZY = {
 	'truss_base': ('vineland.truss.truss', 'truss_base'),
 	'make_truss_document': ('vineland.truss.truss', 'make_truss_document'),
 	'make_isolated_yaml': ('vineland.truss.truss', 'make_isolated_yaml'),
+	'use_yaml_folded_wrap': ('vineland.truss.truss', 'use_yaml_folded_wrap'),
 	'YAMLAlchemy': ('vineland.truss.truss', 'YAMLAlchemy'),
 	'Unique': ('vineland.truss.schema', 'Unique'),
 	'MaxLen': ('vineland.truss.schema', 'MaxLen'),
