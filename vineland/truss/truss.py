@@ -910,6 +910,11 @@ def make_truss_document(Base):  # noqa: C901
 			cascade="all, delete-orphan",
 			overlaps="document",)
 		setattr(Document, table_name, this_list)
+		# the serializers read the relationships to write from the class
+		#   annotations, and a relationship attached after the class exists is
+		#   not recorded there
+		Document.__annotations__[table_name] = \
+			Mapped[typing.List[typing.ForwardRef(cls.__name__)]]
 		# link this table up to the document. the row side does not cascade
 		#   back to the document, a critical feature that ensures that when
 		#   loading a document, the recursive formulation of relationships

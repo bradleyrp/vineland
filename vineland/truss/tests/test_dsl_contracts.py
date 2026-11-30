@@ -278,3 +278,45 @@ def test_folded_wrap_round_trips_a_document():
 	again = yaml.load(text)
 	assert again[0].body == _LONG
 	assert _dump(yaml, again) == text
+
+def test_document_dump_round_trips():
+	from vineland.truss.truss import make_truss_document
+	class DBase(TrussBase):
+		_table_order = ['d_project']
+	class DProject(DBase):
+		name: Annotated[str, Unique]
+		d_task: list["DTask"]
+	class DTask(DBase):
+		title: str
+		d_project: "DProject" = None  # pyright: ignore[reportAssignmentType]
+	DBase.__tables__
+	make_truss_document(DBase)
+	yaml = get_yaml(DBase)
+	text = (
+		'!document\n'
+		'd_project:\n'
+		'- !d_project\n'
+		'  name: vineland\n'
+		'  d_task:\n'
+		'  - !d_task\n'
+		'    title: write schema\n'
+		'- !d_project\n'
+		'  name: other\n'
+		'  d_task: []\n')
+	assert _dump(yaml, yaml.load(text)) == text
+
+def test_document_dump_after_mappers_are_configured():
+	from vineland.truss.truss import make_truss_document
+	class EBase(TrussBase):
+		_table_order = ['e_item']
+	class EItem(EBase):
+		name: Annotated[str, Unique]
+	class ESkipped(EBase):
+		name: Annotated[str, Unique]
+	# instantiating a row configures the mappers before the document exists
+	EBase.__tables__['e_item'](name='early')
+	make_truss_document(EBase)
+	yaml = get_yaml(EBase)
+	# a table outside _table_order is not part of the document
+	text = '!document\ne_item:\n- !e_item\n  name: one\n'
+	assert _dump(yaml, yaml.load(text)) == text
