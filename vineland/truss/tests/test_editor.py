@@ -355,6 +355,24 @@ def test_demo_exercises_every_feature(tmp_path):
 	results = _feature_results(tmp_path, spec, root)
 	failed = {name for name, (ok, _) in results.items() if not ok}
 	assert failed == {'hover', 'not_a_feature', 'hook_diagnostic'}, results
+	# the demo demonstrates every feature, so it skips none
+	assert 'skip' not in DEMO_FEATURE_SPEC
+	# a feature skipped with a reason holds. a skip without a reason, beside
+	#   a check, or for a name outside the list fails
+	spec = json.loads(json.dumps(DEMO_FEATURE_SPEC))
+	for name in ('reference_diagnostic', 'value_completion', 'definition'):
+		del spec['checks'][name]
+	spec['skip'] = {
+		'reference_diagnostic': 'the schema has no join tables',
+		'value_completion': 'the schema has no join tables',
+		'definition': ' ',
+		'hover': 'this one has a check',
+		'not_a_feature': 'not in the list'}
+	results = _feature_results(tmp_path, spec, root)
+	failed = {name for name, (ok, _) in results.items() if not ok}
+	assert failed == {'definition', 'hover', 'not_a_feature'}, results
+	assert results['reference_diagnostic'][1] == (
+		'skipped: the schema has no join tables')
 
 def test_nvim_command_finds_project_init(tmp_path):
 	# the init is found upward from the file, so the command works from any

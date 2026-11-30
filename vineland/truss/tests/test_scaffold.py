@@ -22,6 +22,7 @@ that cannot install the scaffold dependencies.
 """
 
 import os
+import ast
 import sys
 import shutil
 import subprocess
@@ -47,6 +48,16 @@ def _repository():
 		capture_output=True, text=True)
 	return repo if result.returncode == 0 else None
 
+def _feature_spec(path):
+	"""
+	Return the FEATURE_SPEC literal of a scaffold test without importing it.
+	"""
+	for node in ast.parse(path.read_text()).body:
+		if (isinstance(node, ast.Assign)
+				and getattr(node.targets[0], 'id', None) == 'FEATURE_SPEC'):
+			return ast.literal_eval(node.value)
+	raise ValueError(f'no FEATURE_SPEC in {path}')
+
 def test_scaffold_clone_passes_its_tests(tmp_path):
 	if os.environ.get('VINELAND_SKIP_SCAFFOLD'):
 		pytest.skip('VINELAND_SKIP_SCAFFOLD is set')
@@ -67,6 +78,9 @@ def test_scaffold_clone_passes_its_tests(tmp_path):
 		capture_output=True, text=True, timeout=60)
 	assert rename.returncode == 0, rename.stderr
 	assert (app / 'lab_notes' / 'settings.py').is_file()
+	# the scaffold demonstrates every feature, so it skips none
+	assert _feature_spec(app / 'lab_notes' / 'tests' / 'test_editor.py').get(
+		'skip', {}) == {}
 	checkout = Path(vineland.__file__).resolve().parents[1]
 	assert os.path.relpath(checkout, app.resolve()) in \
 		(app / 'pyproject.toml').read_text()

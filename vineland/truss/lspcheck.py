@@ -18,6 +18,9 @@ A specification is a mapping with these keys:
   string such as myapp.models.Base
 - extras: further targets, in the same form
 - checks: a mapping from each name in FEATURES to one check
+- skip: an optional mapping from the name of a feature the project has no
+  use for to the reason, such as reference_diagnostic in a schema without
+  join tables
 
 Each check names a file relative to the project and an expected substring,
 and may give replace, a pair of old and new text applied once to the file,
@@ -170,13 +173,25 @@ def run_feature_checks(spec: dict[str, Any],
 	Run every check in a specification against the project at root and
 	return the result of each feature keyed by name. A feature in FEATURES
 	without a check, and a check for a name not in FEATURES, are reported as
-	failures.
+	failures. A feature the specification skips with a reason is reported as
+	holding, with the reason in its description. A skip without a reason, for
+	a feature that also has a check, or for a name not in FEATURES is a
+	failure.
 	"""
 	root = Path(root).resolve()
 	server = _make_server(spec, root)
 	checks = spec.get('checks', {})
+	skip = spec.get('skip', {})
 	results: dict[str, tuple[bool, str]] = {}
 	for name in FEATURES:
+		if name in skip:
+			if name in checks:
+				results[name] = (False, 'both skipped and checked')
+			elif not isinstance(skip[name], str) or not skip[name].strip():
+				results[name] = (False, 'skipped without a reason')
+			else:
+				results[name] = (True, f'skipped: {skip[name]}')
+			continue
 		if name not in checks:
 			results[name] = (False, 'no check in the specification')
 			continue
@@ -184,7 +199,7 @@ def run_feature_checks(spec: dict[str, Any],
 			results[name] = _run_check(server, root, name, checks[name])
 		except Exception as exc:
 			results[name] = (False, f'{type(exc).__name__}: {exc}')
-	for name in checks:
+	for name in [*checks, *skip]:
 		if name not in FEATURES:
 			results[name] = (False, 'not a feature in FEATURES')
 	return results
