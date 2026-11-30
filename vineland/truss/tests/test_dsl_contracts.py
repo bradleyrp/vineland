@@ -16,7 +16,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import String
 
 from vineland.truss.schema import TrussBase, Schema, schema_for
-from vineland.truss.schema import Unique, MaxLen, Now, _snake_case
+from vineland.truss.schema import Unique, MaxLen, Now, Desc, _snake_case
 from vineland.truss.truss import alchemy_session, get_yaml
 
 def _column(base, table, name):
@@ -320,3 +320,49 @@ def test_document_dump_after_mappers_are_configured():
 	# a table outside _table_order is not part of the document
 	text = '!document\ne_item:\n- !e_item\n  name: one\n'
 	assert _dump(yaml, yaml.load(text)) == text
+
+def test_list_column_dumps_as_a_sequence():
+	class LBase(TrussBase):
+		_table_order = ['l_person']
+	class LPerson(LBase):
+		name: Annotated[str, Unique]
+		plain: list[str]
+		aliases: list[str] | None = None
+		marked: Annotated[list[str], Desc('a marked list')] | None = None
+	yaml = get_yaml(LBase)
+	text = (
+		'!l_person\n'
+		'name: a\n'
+		'plain:\n'
+		'- one\n'
+		'aliases:\n'
+		'- Slothrop\n'
+		"- '12'\n"
+		'marked: []\n')
+	row = yaml.load(text)
+	assert _dump(yaml, row) == text
+	# the contract for reads and to_dict is the JSON string
+	assert row.aliases == '["Slothrop", "12"]'
+	assert row.to_dict()['aliases'] == '["Slothrop", "12"]'
+	# a file dumped by an older version holds the JSON string
+	older = yaml.load(text.replace(
+		"aliases:\n- Slothrop\n- '12'\n",
+		"aliases: '[\"Slothrop\", \"12\"]'\n"))
+	assert _dump(yaml, older) == text
+	# the serializer that does not use sqlalchemy_serializer agrees
+	type(row).use_serializer = False
+	assert 'aliases:\n- Slothrop\n' in _dump(yaml, row)
+
+def test_list_column_keeps_a_string_that_is_not_a_list():
+	class MBase(TrussBase):
+		_table_order = ['m_person']
+	class MPerson(MBase):
+		name: Annotated[str, Unique]
+		aliases: list[str] | None = None
+	yaml = get_yaml(MBase)
+	model = MBase.__tables__['m_person']
+	for value in ('not json', '{"a": 1}'):
+		text = _dump(yaml, model(name='a', aliases=value))
+		assert yaml.load(text).aliases == value
+	# an unset column is NULL until a row is inserted
+	assert 'aliases:\n' in _dump(yaml, model(name='a'))

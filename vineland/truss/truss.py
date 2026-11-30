@@ -3,6 +3,7 @@
 
 import os
 import re
+import json
 import typing
 import weakref
 from pathlib import PurePath
@@ -264,6 +265,24 @@ def use_yaml_folded_wrap(yaml, width=80):
 	yaml.Emitter = FoldingEmitter
 	yaml.width = width
 
+def _decode_list_columns(cls, items):
+	"""
+	Replace the JSON strings that hold list[str] columns with lists, in place,
+	so that a dump writes YAML sequences. A value that does not decode to a
+	list is written as it is stored.
+	"""
+	for name in getattr(cls, '_list_columns', ()):
+		value = items.get(name)
+		if not isinstance(value, str):
+			continue
+		try:
+			decoded = json.loads(value)
+		except ValueError:
+			continue
+		if isinstance(decoded, list):
+			items[name] = decoded
+	return items
+
 def yaml_alchemy_serializer(obj):
 	"""
 	Serialize a YAMLAlchemy mapping recursively.
@@ -276,7 +295,7 @@ def yaml_alchemy_serializer(obj):
 			for key in obj.__table__.c.keys()])
 		for key in type(obj).__annotations__.keys():
 			items[key] = yaml_alchemy_serializer(getattr(obj,key))
-		return items
+		return _decode_list_columns(type(obj), items)
 	else:
 		return obj
 
@@ -301,7 +320,8 @@ class YAMLAlchemy:
 			# note the serializer is customized by serialize_types
 			# to turn off the custom serializers, remove serialize_types below
 			# note that SerializerMixin used with YAMLAlchemy provides to_dict
-			cleaned = node.to_dict()
+			# the stored JSON strings stay in to_dict and are decoded here
+			cleaned = _decode_list_columns(cls, node.to_dict())
 		else:
 			# custom serializer maintains column order
 			cleaned = yaml_alchemy_serializer(node)

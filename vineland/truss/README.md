@@ -146,7 +146,7 @@ Bare Python types map to SQLAlchemy column types:
 | `list[str]`         | `String` (JSON-serialized) |
 | `pathlib.Path`      | `String`                   |
 
-Any other annotation raises `TypeError` at finalization naming the field. A `list[str]` field holds the JSON string after assignment, so read it back with `json.loads`. A `Path` field holds whatever was assigned and is a string after a YAML load.
+Any other annotation raises `TypeError` at finalization naming the field. A `list[str]` field holds the JSON string after assignment, so read it back with `json.loads`. A YAML dump writes it as a sequence. A `Path` field holds whatever was assigned and is a string after a YAML load.
 
 ### Column markers
 

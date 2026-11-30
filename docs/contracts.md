@@ -24,13 +24,14 @@ A base is finalized the first time any of these happens: an attribute is read on
 | `int`, `float`, `bool` | `Integer`, `Float`, `Boolean` | as annotated | |
 | `dt.datetime` | `DateTime(timezone=True)` | datetime or str | strings are coerced to datetime at the database boundary only |
 | `dt.date` | `Date` | date or str | same |
-| `list[str]` | `String` | JSON string | assigning a list stores `json.dumps(list)`; reading gives the JSON string, decode with `json.loads` |
+| `list[str]` | `String` | JSON string | assigning a list stores `json.dumps(list)`; reading gives the JSON string, decode with `json.loads`; a YAML dump writes a sequence |
 | `pathlib.Path` and subclasses | `String` | whatever was assigned | a value loaded from YAML is a str |
 | anything else | | | `TypeError` at finalization naming the field |
 
 - A field with `= None` or a `X | None` annotation is nullable. A field without a default is `NOT NULL` and is a required key in YAML. (`schema.py: Schema.base`, phase 5; `truss.py: get_required_columns`)
 - An optional datetime or date stores NULL when not provided. `Annotated[dt.datetime | None, Now]` stores the insertion time as an aware UTC datetime. (`schema.py: Now`)
 - Markers are read through `Annotated[...]` on either side of `| None`, so `Annotated[str, MaxLen(5)] | None` and `Annotated[str | None, MaxLen(5)]` are equivalent. (`schema.py: _resolve_annotation`)
+- A YAML dump writes a `list[str]` column as a sequence, and loading a sequence or the JSON string an older version dumped gives the same value. A stored string that does not decode to a JSON list is written as that string. `to_dict` keeps the JSON string. (`truss.py: _decode_list_columns`; `test_dsl_contracts.py: test_list_column_*`)
 - `Unique` adds a unique constraint and makes the column the natural key used by join table references and `TrussDB.upsert`. The first `Unique` column wins; `_natural_key = 'field'` on the class overrides. (`truss.py: get_natural_key`)
 
 ## Relationships

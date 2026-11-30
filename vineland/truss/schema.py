@@ -900,6 +900,18 @@ class Schema:
 			if ref_list_fields:
 				attrs['_ref_list_fields'] = ref_list_fields
 
+			# list[str] columns, which a YAML dump decodes to sequences
+			list_columns = []
+			for col_name, (base_type, markers, has_default, default_val) \
+				in columns_to_add.items():
+				base_type, _ = _unwrap_optional(base_type)
+				if (get_origin(base_type) is list and
+					get_args(base_type) and
+					get_args(base_type)[0] is str):
+					list_columns.append(col_name)
+			if list_columns:
+				attrs['_list_columns'] = tuple(list_columns)
+
 			# unique field names (for query-first upsert)
 			unique_fields = []
 			for col_name, (base_type, markers, has_default, default_val) \
