@@ -413,3 +413,22 @@ def test_sublime_command_relative_to_project(tmp_path):
 		['${project_path}/.venv/bin/vv'] + args
 	outside = [str(tmp_path / 'elsewhere' / 'vv')] + args
 	assert _sublime_command(outside, project) == outside
+
+def test_json5_conflict_names_the_remedy(tmp_path, monkeypatch):
+	import types
+	from vineland.truss.editor import EditorSpec
+	from vineland.truss.editor import _update_sublime
+	# the json5 package leaves the loader of json-five in place and replaces
+	#   the parser that it imports, so the loader fails with ImportError
+	monkeypatch.delitem(sys.modules, 'json5.loader', raising=False)
+	monkeypatch.setitem(
+		sys.modules, 'json5.parser', types.ModuleType('json5.parser'))
+	project = tmp_path / 'dev.sublime-project'
+	project.write_text(_DEV_PROJECT)
+	with pytest.raises(ImportError, match='reinstall json-five'):
+		truss_update_sublime_project(['!author mapping'], project)
+	spec = EditorSpec(name='proj', root=tmp_path, schemas=[],
+		sublime_update=str(project))
+	with pytest.raises(ImportError, match='reinstall json-five'):
+		_update_sublime(spec, tmp_path, ['!author mapping'], {}, ['vv'])
+	assert project.read_text() == _DEV_PROJECT

@@ -305,8 +305,10 @@ def _update_sublime(spec, root, tags, schema_map, lsp_command):
 	and return its path. Schema paths are resolved against the first folder
 	of that project, which is where the language server looks for them.
 	"""
-	import json5
+	from vineland.truss.config import _require_json_five
 	from vineland.truss.config import truss_update_sublime_project
+	_require_json_five()
+	import json5
 	project_fn = Path(spec.sublime_update).expanduser()
 	if not project_fn.is_absolute():
 		project_fn = root / project_fn
@@ -326,6 +328,8 @@ def _write_sublime(spec, root, tags, schema_map, lsp_command):
 	specification names, and keeps that project's own folders.
 	"""
 	if spec.sublime_base:
+		from vineland.truss.config import _require_json_five
+		_require_json_five()
 		import json5
 		base_fn = Path(spec.sublime_base).expanduser()
 		if not base_fn.is_absolute():

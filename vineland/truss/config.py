@@ -314,6 +314,24 @@ def truss_finder(*,path=None,name=None,local_root=None,_truss_config=None):
 
 ### SUBLIME TEXT
 
+def _require_json_five():
+	"""
+	Raise ImportError with the remedy when the json5 module does not come from
+	json-five. The json5 distribution, which jupyterlab depends on, installs a
+	module with the same name and overwrites some of the json-five files.
+	"""
+	try:
+		from json5.loader import ModelLoader  # noqa: F401
+		from json5.dumper import ModelDumper  # noqa: F401
+		from json5.model import JSONObject  # noqa: F401
+	except ImportError as exc:
+		raise ImportError(
+			'vineland needs the json5 module from the json-five package, and '
+			'the installed one is missing or comes from the json5 package, '
+			'which jupyterlab depends on. the two packages cannot share an '
+			'environment. install jupyterlab in a separate environment, then '
+			'uninstall json5 and reinstall json-five here') from exc
+
 def _json5_step(indent):
 	"""
 	Return the indentation unit implied by an indent string: a tab when the
@@ -327,6 +345,7 @@ def _json5_node(value, indent):
 	one entry per line below the given indent. Scalars are parsed from their
 	JSON text so the model classes are never constructed by hand.
 	"""
+	_require_json_five()
 	from json5.loader import loads as json5_loads
 	from json5.loader import ModelLoader
 	from json5.model import JSONArray, JSONObject, KeyValuePair, TrailingComma
@@ -432,6 +451,7 @@ def truss_update_sublime_project(schema, project_file, *, schemas=None,
 	source.yaml is written beside LSP-yaml. Missing keys are added after the
 	last existing key of their block.
 	"""
+	_require_json_five()
 	from json5.loader import loads as json5_loads
 	from json5.loader import ModelLoader
 	from json5.dumper import dumps as json5_dumps

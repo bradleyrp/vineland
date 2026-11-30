@@ -63,6 +63,8 @@ make develop                        # adds the linters and type checkers
 
 `make install` installs into `./.venv` even when another environment is active, because the makefile passes `--python .venv/bin/python` to uv, which otherwise prefers `VIRTUAL_ENV`.
 
+vineland cannot share an environment with jupyterlab. The `truss` extra depends on json-five and jupyterlab depends on json5, and both packages install a module named `json5`, so the later install overwrites files of the earlier one. Install only `ipykernel` beside vineland, register the kernel, and run jupyterlab from its own environment, for example with `uvx`. To repair an environment that has both, uninstall json5 and reinstall json-five.
+
 Python 3.14 or later is required. The DSL reads class annotations at finalization through the deferred evaluation of PEP 649. Relationship targets are written as quoted class names such as `list["Article"]`.
 
 ## Using vineland from another project
