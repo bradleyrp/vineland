@@ -166,7 +166,7 @@ Relationships are expressed by referencing other class names:
 
 - **Many-to-one**: `"ClassName" = None` -- creates a foreign key column (`classname_id`) on this table pointing to the referenced table; `Optional["ClassName"]` and `"ClassName | None"` are accepted as well
 - **One-to-many**: `list["ClassName"]` -- creates a foreign key on the child table pointing back to this table, with cascade delete
-- **Many-to-many**: when both sides declare `list["OtherClass"]`, an automatic join table is created with alphabetically sorted name (e.g. `article_tag`)
+- **Many-to-many**: when both sides declare `list["OtherClass"]`, an automatic join table is created with alphabetically sorted name (e.g. `article_tag`). A dump writes the rows of the join table with the natural keys of the rows they link.
 
 ### Defaults and nullability
 

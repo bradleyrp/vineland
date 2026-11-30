@@ -366,3 +366,100 @@ def test_list_column_keeps_a_string_that_is_not_a_list():
 		assert yaml.load(text).aliases == value
 	# an unset column is NULL until a row is inserted
 	assert 'aliases:\n' in _dump(yaml, model(name='a'))
+
+_JOIN_TEXT = (
+	'!document\n'
+	'j_book:\n'
+	'- !j_book\n'
+	'  title: dune\n'
+	'- !j_book\n'
+	'  title: emma\n'
+	'j_reader:\n'
+	'- !j_reader\n'
+	'  name: ann\n'
+	'j_book_j_reader:\n'
+	'- !j_book_j_reader\n'
+	'  j_book: dune\n'
+	'  j_reader: ann\n'
+	'- !j_book_j_reader\n'
+	'  j_book: emma\n'
+	'  j_reader: ann\n')
+
+@pytest.fixture(scope='module')
+def join_base():
+	from vineland.truss.truss import make_truss_document
+	class JBase(TrussBase):
+		_table_order = ['j_book', 'j_reader', 'j_book_j_reader']
+	class JBook(JBase):
+		title: Annotated[str, Unique]
+		j_reader: list["JReader"]
+	class JReader(JBase):
+		name: Annotated[str, Unique]
+		j_book: list["JBook"]
+	JBase.__tables__
+	make_truss_document(JBase)
+	return JBase
+
+def test_join_row_dump_round_trips(join_base):
+	yaml = get_yaml(join_base)
+	doc = yaml.load(_JOIN_TEXT)
+	assert _dump(yaml, doc) == _JOIN_TEXT
+	# the serializer that does not use sqlalchemy_serializer names the
+	#   linked rows too
+	row_cls = type(doc.j_book_j_reader[0])
+	row_cls.use_serializer = False
+	try:
+		text = _dump(yaml, doc.j_book_j_reader[0])
+	finally:
+		del row_cls.use_serializer
+	assert 'j_book: dune\n' in text
+	assert 'j_reader: ann\n' in text
+
+def test_join_row_dump_after_resolution(join_base):
+	from vineland.truss.preprocess import resolve_join_refs
+	yaml = get_yaml(join_base)
+	doc = yaml.load(_JOIN_TEXT)
+	rows = list(doc.j_book_j_reader)
+	with alchemy_session(join_base) as session:
+		session.add_all(list(doc.j_book) + list(doc.j_reader))
+		session.flush()
+		resolve_join_refs(session, join_base)
+		# the rows are not in the session, so the loaded names are written
+		assert _dump(yaml, doc) == _JOIN_TEXT
+		for row in rows:
+			session.add(row)
+		session.flush()
+		# in the session the current natural key of the linked row is written
+		doc.j_book[0].title = 'dune messiah'
+		assert _dump(yaml, doc) == _JOIN_TEXT.replace('dune', 'dune messiah')
+	# a foreign key changed outside a session has no name to write
+	loose = yaml.load(_JOIN_TEXT).j_book_j_reader[0]
+	loose._pending_refs = {}
+	loose.j_book_id = 7
+	assert 'j_book: 7\n' in _dump(yaml, loose)
+
+def test_join_row_dump_from_a_query(join_base):
+	yaml = get_yaml(join_base)
+	tables = join_base.__tables__
+	with alchemy_session(join_base) as session:
+		session.add(tables['document'](id=1))
+		session.add_all([
+			tables['j_book'](id=1, title='dune', document_id=1),
+			tables['j_reader'](id=1, name='ann', document_id=1)])
+		session.flush()
+		session.add(tables['j_book_j_reader'](
+			j_book_id=1, j_reader_id=1, document_id=1))
+		session.flush()
+		session.expunge_all()
+		row = session.query(tables['j_book_j_reader']).one()
+		assert _dump(yaml, row) == (
+			'!j_book_j_reader\nj_book: dune\nj_reader: ann\n')
+
+def test_join_row_dump_keeps_an_unresolved_name(join_base):
+	from vineland.truss.preprocess import resolve_join_refs
+	yaml = get_yaml(join_base)
+	doc = yaml.load(_JOIN_TEXT)
+	with alchemy_session(join_base) as session:
+		# nothing is in the session, so no reference resolves
+		assert resolve_join_refs(session, join_base)
+		assert _dump(yaml, doc) == _JOIN_TEXT

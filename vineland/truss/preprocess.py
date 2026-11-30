@@ -65,6 +65,7 @@ def resolve_join_refs(session, Base):
 						ref_value=ref_value))
 					continue
 				setattr(instance, fk_col, match.id)
+				instance._resolved_ids[base_name] = match.id
 			instance._pending_refs = {}
 	return errors
 

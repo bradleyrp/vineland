@@ -27,6 +27,7 @@ from sqlalchemy import Integer
 from sqlalchemy import exc as sqlalchemy_exc
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
+from sqlalchemy.orm import object_session
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import DeclarativeBase
@@ -283,6 +284,53 @@ def _decode_list_columns(cls, items):
 			items[name] = decoded
 	return items
 
+def _join_row_references(row, items):
+	"""
+	Return the items of a join table row with each foreign key column replaced
+	by the reference a document uses for it, under the name of the linked
+	table. The reference is the natural key the row was loaded with, or the
+	natural key of the linked row in the session that holds this one. A foreign
+	key that cannot be named either way is written as its id.
+	"""
+	by_column = {column: (name, target)
+		for name, (column, target) in type(row)._fk_targets.items()}
+	result = {}
+	for key, value in items.items():
+		if key not in by_column:
+			result[key] = value
+			continue
+		name, target = by_column[key]
+		result[name] = _join_row_reference(row, name, value, target)
+	return result
+
+def _join_row_reference(row, name, fk_value, target):
+	"""
+	Return the reference to write for one foreign key of a join table row.
+	"""
+	# a reference that has not been resolved replaces any foreign key
+	pending = getattr(row, '_pending_refs', None) or {}
+	if name in pending:
+		return pending[name]
+	session = object_session(row)
+	target_cls = type(row).__tables__.get(target)
+	if fk_value is not None and session is not None and \
+			target_cls is not None:
+		natural_key = get_natural_key(target_cls)
+		# a dump only reads, so it does not flush pending changes
+		with session.no_autoflush:
+			linked = session.get(target_cls, fk_value)
+		if linked is not None and natural_key is not None:
+			linked_key = getattr(linked, natural_key)
+			if linked_key is not None:
+				return linked_key
+	# outside a session the loaded name holds while the foreign key is the one
+	#   it resolved to, including None for a reference that did not resolve
+	loaded = getattr(row, '_loaded_refs', None) or {}
+	resolved = getattr(row, '_resolved_ids', None) or {}
+	if name in loaded and resolved.get(name) == fk_value:
+		return loaded[name]
+	return fk_value
+
 def yaml_alchemy_serializer(obj):
 	"""
 	Serialize a YAMLAlchemy mapping recursively.
@@ -325,6 +373,8 @@ class YAMLAlchemy:
 		else:
 			# custom serializer maintains column order
 			cleaned = yaml_alchemy_serializer(node)
+		if getattr(cls, '_is_join_table', False):
+			cleaned = _join_row_references(node, cleaned)
 		# normalize keys to plain str because SQLAlchemy's quoted_name
 		#   subclass (from join table columns) is not recognized by the
 		#   YAML representer
@@ -833,6 +883,9 @@ def make_truss_document(Base):  # noqa: C901
 								cleaned[key] = val
 						instance = cls(**cleaned)
 						instance._pending_refs = pending
+						# a dump writes these names after they are resolved
+						instance._loaded_refs = dict(pending)
+						instance._resolved_ids = {}
 						instance._exception_report = None
 					except Exception as exc:
 						logger.info(
