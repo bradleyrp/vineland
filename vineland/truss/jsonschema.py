@@ -195,9 +195,14 @@ def generate_json_schema(base, *, title=None):  # noqa: C901
 				kind, *rest = _classify_field(ann)
 				if kind == 'column':
 					base_type = rest[0]
-					if get_origin(base_type) is list:
+					# Annotated[list[str] | None, ...] resolves to an optional
+					#   list, so look through the None for the list
+					list_type = _unwrap_optional(base_type)
+					if get_origin(list_type) is list:
 						prop = {'type': 'array',
 							'items': {'type': 'string'}}
+						if list_type is not base_type:
+							prop['type'] = ['array', 'null']
 					prop['description'] = _get_field_desc(
 						markers, base_type, markers)
 				if ann is not raw_ann and 'type' in prop:

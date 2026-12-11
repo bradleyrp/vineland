@@ -48,6 +48,7 @@ def js() -> Any:
 		member: list["Member"]
 		badge: list["Badge"]
 		note: str | None = None
+		aliases: Annotated[list[str] | None, Desc('other names')] = None
 	class Member(JsBase):
 		name: str
 		crew: "Crew"
@@ -107,6 +108,16 @@ def test_date_pattern_matches_iso_dates(crew):
 def test_list_of_strings_is_array(crew):
 	assert 'array' in crew['tags']['type']
 	assert crew['tags']['items'] == {'type': 'string'}
+
+def test_annotated_optional_list_is_array(crew):
+	"""
+	An optional list inside Annotated is an array or null. It was typed as
+	a string or number before 2026-12-11, so the editor flagged every
+	record that held the list.
+	"""
+	assert crew['aliases']['type'] == ['array', 'null']
+	assert crew['aliases']['items'] == {'type': 'string'}
+	assert crew['aliases']['description'] == 'other names'
 
 def test_optional_field_allows_null(crew, js):
 	assert 'null' in crew['note']['type']
