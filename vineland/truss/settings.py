@@ -439,12 +439,23 @@ def _get_fields(model):
 
 def _instance_to_dict(instance):
 	"""
-	Extract field values from a model instance as a dict.
+	Extract field values from a model instance as a dict. Nested rows are
+	included under the name of their relationship when there are any, so that
+	an empty list does not replace a lower layer.
 	"""
+	from sqlalchemy import inspect as sa_inspect
 	result = {}
 	for field_name in _get_fields(type(instance)):
 		if hasattr(instance, field_name):
 			result[field_name] = getattr(instance, field_name)
+	# _get_fields names columns only, since an environment variable cannot
+	#   supply nested rows
+	mapper = sa_inspect(type(instance), raiseerr=False)
+	for rel in getattr(mapper, 'relationships', ()):
+		if rel.uselist:
+			rows = list(getattr(instance, rel.key))
+			if rows:
+				result[rel.key] = rows
 	return result
 
 def _overlay(target, source):

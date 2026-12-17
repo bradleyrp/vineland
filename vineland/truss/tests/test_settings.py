@@ -95,3 +95,45 @@ def test_env_coerced_before_finalization(tmp_path):
 	result = subprocess.run([sys.executable, '-c', _FRESH_ENV_SCRIPT],
 		env=env, capture_output=True, text=True, timeout=60)
 	assert result.returncode == 0, result.stderr
+
+class NBase(TrussBase):
+	pass
+
+class NConfig(NBase):
+	__tablename__ = 'n_config'
+	label: str | None = None
+	n_page: list["NPage"]
+
+class NPage(NBase):
+	__tablename__ = 'n_page'
+	notebook: str
+	page: str
+
+def _nested(tmp_path, text, **kwargs):
+	(tmp_path / '.napp').mkdir()
+	(tmp_path / '.napp' / 'settings.yaml').write_text(text)
+	inst = resolve_settings('napp', NBase, NConfig, local_root=tmp_path,
+		**kwargs)
+	return inst, [(row.notebook, row.page) for row in inst.n_page]
+
+def test_nested_rows_survive_layering(monkeypatch, tmp_path):
+	monkeypatch.setenv('NAPP_LABEL', 'env')
+	inst, rows = _nested(tmp_path, """\
+!n_config
+label: file
+n_page:
+- !n_page
+  notebook: a.md
+  page: a.html
+- !n_page
+  notebook: b.md
+  page: b.html
+""")
+	assert rows == [('a.md', 'a.html'), ('b.md', 'b.html')]
+	# the column layers still apply over a file with nested rows
+	assert inst.label == 'env'
+
+def test_nested_rows_absent_keep_defaults(tmp_path):
+	_, rows = _nested(tmp_path, '!n_config\nlabel: file\n',
+		defaults={'n_page': [NPage(notebook='d.md', page='d.html')]})
+	assert rows == [('d.md', 'd.html')]
